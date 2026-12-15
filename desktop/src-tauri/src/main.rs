@@ -31,7 +31,8 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 
 const START_TIMEOUT: Duration = Duration::from_secs(90); // first launch after install is slow (OS scans the binary)
 const STOP_GRACE: Duration = Duration::from_secs(5);
-const RELEASES: &str = "https://github.com/jaein4722/snowlit/releases/latest";
+// This fork: updates come only from the fork's own releases (never jaein4722/snowlit's, which would replace this build).
+const RELEASES: &str = "https://github.com/rlaeogus031128/snowlit/releases/latest";
 
 #[derive(Default)]
 struct Server {
