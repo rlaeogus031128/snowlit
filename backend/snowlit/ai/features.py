@@ -816,15 +816,21 @@ def delete_translation_note(lib, pid, nid: str) -> None:
         lib.write_blob(pid, "ai/translation_notes", notes)
 
 
-HL_CATS = ["contribution", "method", "result", "limitation"]
+# In the order of the reader's highlight colours 1-4 (frontend marks.ts); colour 5 is the reader's own, never the AI's.
+HL_CATS = ["problem", "claim", "method", "result"]
 
 
 def job_highlights(lib, cfg, pid) -> Job:
     pending = lib.pending(pid)
     sys = ("You select key sentences from research papers. Respond with JSON only, shaped like "
-           '{"highlights": [{"text": "...", "category": "contribution|method|result|limitation", "page": 3}]}.')
-    prompt = ("Pick 8-14 sentences a researcher should not miss: main contributions, the core method, "
-              "headline results, and stated limitations. Copy each sentence EXACTLY as it appears in the "
+           '{"highlights": [{"text": "...", "category": "problem|claim|method|result", "page": 3}]}.')
+    prompt = ("Pick 8-14 sentences that carry the paper's argument, 2-4 for each category:\n"
+              "- problem: what the paper says is wrong with or missing from existing work (not this paper's own "
+              "limitations)\n"
+              "- claim: what the paper proposes or argues to solve that problem (the idea, not its details)\n"
+              "- method: how the proposal is carried out (architecture, algorithm, loss, training, data)\n"
+              "- result: what was found (measured results and the conclusions drawn from them)\n"
+              "Pick fewer for a category the paper has little of; never force a sentence into one. Copy each sentence EXACTLY as it appears in the "
               "text below (same words and order; you may drop a trailing citation). Prefer sentences "
               "under 40 words. Include the page number from the [p.N] markers.\n\n" + paper_context(lib, pid))
 
@@ -835,6 +841,15 @@ def job_highlights(lib, cfg, pid) -> Job:
         lib.write_blob(pid, "ai/highlights", out)
         return out
     return _job(cfg, "highlights", sys, [Msg("user", prompt)], finish=fin, lock=f"{pid}:highlights", keep=lib)
+
+
+def delete_highlight(lib, pid, hid: str) -> None:
+    """Drop one AI highlight the reader does not want (picking again makes a new set)."""
+    with lib.locked(pid):
+        hl = lib.read_blob(pid, "ai/highlights", None)
+        if hl:
+            hl["items"] = [h for h in hl.get("items") or [] if h.get("id") != hid]
+            lib.write_blob(pid, "ai/highlights", hl)
 
 
 async def highlights(lib, cfg, pid, force=False):

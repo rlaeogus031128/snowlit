@@ -88,6 +88,36 @@ def test_note_endpoints_and_markdown_export(client):
     assert "## 노트" in ko and "- 1쪽 · (yellow)" in ko
 
 
+def test_comments_are_kept_apart_from_highlights(client):
+    c, server = client
+    pid = server.lib().create_paper({"title": "Segment Anything"}, None)["id"]
+    c.put(f"/api/papers/{pid}/annotations", json={"items": [
+        {"id": "m_1", "text": "loss", "page": 2, "pos": 900, "color": "cyan", "mine": True},
+        {"id": "m_2", "text": "multiple", "page": 2, "pos": 40, "color": "green", "mine": True},
+        {"id": "m_3", "text": "loss", "page": 2, "pos": 900, "kind": "note", "note": "which one?\nsee eq. 3", "mine": True},
+        {"id": "m_4", "text": "never written", "page": 1, "kind": "note", "note": " ", "mine": True}]})
+    a = c.get(f"/api/papers/{pid}/reader-notes").json()
+    assert [h["id"] for h in a["highlights"]] == ["m_2", "m_1"]  # by place on the page
+    assert [(x["id"], x["note"]) for x in a["comments"]] == [("m_3", "which one?\nsee eq. 3")]
+    md = c.get(f"/api/papers/{pid}/notes.md").text
+    assert "## My comments\n\n- p. 2 · “loss”\n  - which one?\n    see eq. 3" in md
+    only = server.lib().create_paper({"title": "Commented"}, None)["id"]
+    c.put(f"/api/papers/{only}/annotations", json={"items": [{"id": "m_5", "text": "x", "page": 1, "kind": "note", "note": "y"}]})
+    assert only in {r["id"] for r in c.get("/api/reader-notes").json()}
+
+
+def test_one_ai_highlight_can_be_deleted(client):
+    c, server = client
+    L = server.lib()
+    pid = L.create_paper({"title": "Segment Anything"}, None)["id"]
+    assert c.delete(f"/api/papers/{pid}/ai-highlights/h_1").status_code == 200  # none yet
+    L.write_blob(pid, "ai/highlights", {"items": [{"id": "h_1", "text": "a"}, {"id": "h_2", "text": "b"}], "provider": "x"})
+    c.delete(f"/api/papers/{pid}/ai-highlights/h_1")
+    left = L.read_blob(pid, "ai/highlights")
+    assert [h["id"] for h in left["items"]] == ["h_2"] and left["provider"] == "x"
+    assert c.delete("/api/papers/p_000000000000/ai-highlights/h_1").status_code == 404
+
+
 def test_library_annotations_list_only_papers_with_notes_or_highlights(client):
     c, server = client
     L = server.lib()

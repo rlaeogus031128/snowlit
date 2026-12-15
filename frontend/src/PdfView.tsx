@@ -2,6 +2,7 @@ import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayou
 import { Document, Outline, Page, pdfjs } from "react-pdf";
 import "react-pdf/dist/Page/TextLayer.css";
 import "react-pdf/dist/Page/AnnotationLayer.css";
+import { isComment } from "./marks";
 import type { Answered, EqRegion, Highlight, PageBlocks } from "./api";
 import Markdown from "./Markdown";
 import { t } from "./i18n";
@@ -19,7 +20,8 @@ function pdfLoadMessage(error: Error & { status?: number }) {
   return t("pdf.loadError");
 }
 
-export type PdfHandle = { scrollToPage: (n: number, text?: string, y?: number) => void };
+/** `id`: the mark to bring into view (exact, where `text` is only looked for). */
+export type PdfHandle = { scrollToPage: (n: number, text?: string, y?: number, id?: string) => void };
 export const ZOOM_MIN = 0.4, ZOOM_MAX = 3;
 /** At most this many canvas pixels per page (about 64 MB): high zoom on a high-DPI screen stays bounded. */
 const MAX_CANVAS_PIXELS = 16_777_216;
@@ -28,7 +30,8 @@ const clampZoom = (z: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, +z.toFixe
 /** name: the named destination (e.g. "cite.brown2020language"), when the link has one. */
 export type LinkTarget = { page: number; x: number | null; y: number; clientX: number; clientY: number; name?: string };
 export type CiteClick = { number: number; page: number; clientX: number; clientY: number };
-export type Selection = { text: string; page: number; rect: DOMRect };
+/** pos: letters and digits on the page before the selection, which tells one "loss" from the next. */
+export type Selection = { text: string; page: number; rect: DOMRect; pos?: number };
 /** frac = [x, y, w, h] as fractions of the page: a stable key for the same region at any zoom. */
 export type Capture = { image: string; page: number; rect: DOMRect; frac: number[]; label?: string };
 
@@ -36,7 +39,17 @@ export type Capture = { image: string; page: number; rect: DOMRect; frac: number
 const squash = (s: string) => s.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]/g, "");
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
 
-type Range = { a: number; b: number; cls: string; id: string };
+type Range = { a: number; b: number; h: Highlight };
+
+/** The occurrence of `key` nearest to `near`. */
+function nearest(s: string, key: string, near: number) {
+  let best = -1;
+  for (let i = s.indexOf(key); i >= 0; i = s.indexOf(key, i + 1)) {
+    if (best < 0 || Math.abs(i - near) < Math.abs(best - near)) best = i;
+    if (i >= near) break;
+  }
+  return best;
+}
 
 /** Map highlight sentences onto pdf.js text items (character ranges per item). */
 function computeRanges(items: string[], hls: Highlight[]): Map<number, Range[]> {
@@ -54,21 +67,32 @@ function computeRanges(items: string[], hls: Highlight[]): Map<number, Range[]> 
   const out = new Map<number, Range[]>();
   for (const h of hls) {
     const key = squash(h.text);
-    if (key.length < 8) continue;
-    let pos = sqs.indexOf(key);
+    if (!key) continue;
+    let pos = h.pos == null ? sqs.indexOf(key) : nearest(sqs, key, h.pos);
+    // a word or two is marked only right where it was selected: elsewhere it is another occurrence
+    if (key.length < 8 && (h.pos == null || Math.abs(pos - h.pos) > 3)) continue;
     let len = key.length;
     if (pos < 0 && key.length > 60) { pos = sqs.indexOf(key.slice(0, 60)); len = Math.min(key.length, sqs.length - pos); }
     if (pos < 0) continue;
     const a = idx[pos], b = ends[Math.min(pos + len - 1, idx.length - 1)];
-    const cls = "hl " + (h.mine ? "hl-" + (h.color || "yellow") : "hl-" + h.category);
     items.forEach((s, i) => {
       const st = starts[i], en = st + s.length;
       if (en <= a || st >= b || !s) return;
-      const r = { a: Math.max(a, st) - st, b: Math.min(b, en) - st, cls, id: h.id };
+      const r = { a: Math.max(a, st) - st, b: Math.min(b, en) - st, h };
       out.set(i, [...(out.get(i) || []), r]);
     });
   }
   return out;
+}
+
+/** The class and ids of a run of text under these marks. Your highlight's colour wins over the AI's, a comment adds
+ * its underline to either, and a translated or explained passage shows where there is none of these. */
+function markOf(hs: Highlight[]) {
+  const kept = hs.filter((h) => h.category !== "tr" && h.category !== "ex");
+  if (!kept.length) { const h = hs.find((x) => x.category === "tr") || hs[0]; return { cls: "hl hl-" + h.category, ids: h.id }; }
+  const fill = [...kept].reverse().find((h) => h.mine && !isComment(h)) || kept.find((h) => !h.mine);
+  return { cls: "hl hl-edit" + (fill ? " hl-" + (fill.mine ? fill.color || "yellow" : fill.category) : "") + (kept.some(isComment) ? " hl-note" : ""),
+    ids: kept.map((h) => h.id).join(" ") };
 }
 
 /** A text item's HTML in the text layer: its highlights as <mark>s, inside a <data> element that names the PDF font
@@ -76,14 +100,16 @@ function computeRanges(items: string[], hls: Highlight[]): Map<number, Range[]> 
 function renderItem(str: string, ranges: Range[] | undefined, font: string) {
   const open = `<data value="${esc(font)}">`;
   if (!ranges?.length) return open + esc(str) + "</data>";
-  const rs = [...ranges].sort((x, y) => x.a - y.a);
-  let out = "", cur = 0;
-  for (const r of rs) {
-    if (r.a < cur) continue;
-    out += esc(str.slice(cur, r.a)) + `<mark class="${r.cls}" data-hl="${r.id}">` + esc(str.slice(r.a, r.b)) + "</mark>";
-    cur = r.b;
+  // cut at every start and end, so marks that overlap all show (a comment on highlighted words)
+  const cuts = [...new Set([0, str.length, ...ranges.flatMap((r) => [r.a, r.b])])].sort((x, y) => x - y);
+  let out = "";
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    const a = cuts[i], b = cuts[i + 1], on = ranges.filter((r) => r.a <= a && r.b >= b), text = esc(str.slice(a, b));
+    if (!on.length) { out += text; continue; }
+    const { cls, ids } = markOf(on.map((r) => r.h));
+    out += `<mark class="${esc(cls)}" data-hl="${esc(ids)}">${text}</mark>`;
   }
-  return open + out + esc(str.slice(cur)) + "</data>";
+  return open + out + "</data>";
 }
 
 /** pdf.js sets each run of the text layer in a generic font (often sans-serif for a serif paper) and stretches it to
@@ -239,7 +265,9 @@ const PdfView = forwardRef<PdfHandle, {
   translateBlocks?: (n: number, force?: boolean) => Promise<PageBlocks>;
   /** a click on an underlined (translated) passage: the note's id */
   onNote?: (id: string, rect: DOMRect) => void;
-}>(function PdfView({ url, zoom, highlights, captureMode, onPage, onNumPages, onSelect, onCapture, onCaptureEnd, onLink, onCite, previewText, showOutline, onCloseOutline, initialPage, equations, onEquation, onZoom, transMode = "off", getBlocks, translateBlocks, paraWho, onNote, onPageTranslated }, ref) {
+  /** a click on highlighted or commented text: the marks on it */
+  onMark?: (ids: string[], rect: DOMRect) => void;
+}>(function PdfView({ url, zoom, highlights, captureMode, onPage, onNumPages, onSelect, onCapture, onCaptureEnd, onLink, onCite, previewText, showOutline, onCloseOutline, initialPage, equations, onEquation, onZoom, transMode = "off", getBlocks, translateBlocks, paraWho, onNote, onMark, onPageTranslated }, ref) {
   const paraMode = transMode === "hover", overlayMode = transMode === "overlay";
   const [hasOutline, setHasOutline] = useState<boolean | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -431,7 +459,7 @@ const PdfView = forwardRef<PdfHandle, {
   }, [num, width]);
 
   useImperativeHandle(ref, () => ({
-    scrollToPage(n: number, text?: string, y?: number) {
+    scrollToPage(n: number, text?: string, y?: number, id?: string) {
       anchor.current = null;
       const el = box.current!;
       const p = el.querySelector<HTMLElement>(`.pdf-page[data-page="${n}"]`);
@@ -443,7 +471,8 @@ const PdfView = forwardRef<PdfHandle, {
           const key = squash(text).slice(0, 40);
           const marks = p.querySelectorAll<HTMLElement>("mark.hl");
           for (const m of Array.from(marks)) {
-            if (key.startsWith(squash(m.textContent || "").slice(0, 10)) && m.textContent!.length > 3) {
+            if (id ? m.dataset.hl!.split(" ").includes(id)
+              : key.startsWith(squash(m.textContent || "").slice(0, 10)) && m.textContent!.length > 3) {
               // Scroll the PDF box only: scrollIntoView would also scroll the page's text layer (overflow
               // hidden is still scrollable), which leaves every mark on the page off its printed line.
               const top = m.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
@@ -530,7 +559,17 @@ const PdfView = forwardRef<PdfHandle, {
     crop.getContext("2d")!.drawImage(c, 0, sy, c.width, h, 0, 0, c.width, h);
     setPreview({ x, y, img: crop.toDataURL("image/png") });
   };
+  // Pointing at a highlight or a comment outlines all of it (a mark per line), so it reads as one thing to click.
+  const outlineMark = (e: React.PointerEvent, on: boolean) => {
+    const m = (e.target as HTMLElement).closest<HTMLElement>("mark.hl-edit");
+    if (!m) return;
+    const ids = m.dataset.hl!.split(" ");
+    m.closest(".pdf-page")?.querySelectorAll<HTMLElement>("mark.hl-edit").forEach((x) => {
+      if (x.dataset.hl!.split(" ").some((i) => ids.includes(i))) x.classList.toggle("hot", on);
+    });
+  };
   const onLinkOver = (e: React.PointerEvent) => {
+    outlineMark(e, !e.buttons);  // not while dragging a selection across it
     const a = (e.target as HTMLElement).closest<HTMLElement>(".annotationLayer a[href='#']");
     window.clearTimeout(hoverTimer.current);
     if (!a) return;
@@ -538,6 +577,7 @@ const PdfView = forwardRef<PdfHandle, {
     hoverTimer.current = window.setTimeout(() => { showPreview(a, x, y).catch(() => {}); }, 320);
   };
   const onLinkOut = (e: React.PointerEvent) => {
+    outlineMark(e, false);
     if ((e.target as HTMLElement).closest(".annotationLayer a")) { window.clearTimeout(hoverTimer.current); setPreview(null); }
   };
 
@@ -587,7 +627,14 @@ const PdfView = forwardRef<PdfHandle, {
       const node = sel.anchorNode instanceof Element ? sel.anchorNode : sel.anchorNode?.parentElement;
       const pageEl = node?.closest<HTMLElement>(".pdf-page");
       if (!pageEl || !box.current?.contains(pageEl)) { onSelect(null); return; }
-      onSelect({ text, page: +pageEl.dataset.page!, rect: sel.getRangeAt(0).getBoundingClientRect() });
+      const range = sel.getRangeAt(0), layer = pageEl.querySelector(".textLayer");
+      let pos: number | undefined;
+      if (layer?.contains(range.startContainer)) {
+        const before = document.createRange();
+        before.setStart(layer, 0); before.setEnd(range.startContainer, range.startOffset);
+        pos = squash(before.toString()).length;
+      }
+      onSelect({ text, page: +pageEl.dataset.page!, rect: range.getBoundingClientRect(), pos });
     }, 10);
   };
 
@@ -710,8 +757,10 @@ const PdfView = forwardRef<PdfHandle, {
   return (
     <div className="pdf-box" ref={box} onMouseUp={handleMouseUp}
       onClick={(e) => {
-        const m = (e.target as HTMLElement).closest<HTMLElement>("mark.hl-tr, mark.hl-ex");
-        if (m && onNote && !String(window.getSelection() || "").trim()) onNote(m.dataset.hl!, m.getBoundingClientRect());
+        const m = (e.target as HTMLElement).closest<HTMLElement>("mark.hl");
+        if (!m || String(window.getSelection() || "").trim()) return;
+        if (!m.classList.contains("hl-edit")) onNote?.(m.dataset.hl!, m.getBoundingClientRect());
+        else if (!(onCite && citeAt(e.clientX, e.clientY))) onMark?.(m.dataset.hl!.split(" "), m.getBoundingClientRect());  // a printed [12] opens its citation
       }}
       onPointerDownCapture={(e) => { pointer.current = { x: e.clientX, y: e.clientY }; }}
       onPointerOver={onLinkOver} onPointerOut={onLinkOut}>

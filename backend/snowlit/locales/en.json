@@ -176,6 +176,7 @@
   "notes.exportTags": "Tags: {tags}",
   "notes.exportNotes": "Notes",
   "notes.exportHighlights": "My highlights",
+  "notes.exportComments": "My comments",
   "notes.exportNone": "None",
   "notes.exportPage": "p. {page}"
 }

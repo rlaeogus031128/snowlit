@@ -139,7 +139,7 @@ APPLE_SIGNING_IDENTITY="Developer ID Application: <name> (<team>)" \
 - 3-line and detailed summaries, and questions over the whole paper with `[p.N]` page citations.
 - Explain or translate a selection (both are kept with the paper), see each paragraph's translation on hover, or
   translate the whole paper into a Markdown file next to the PDF. Capture a figure or table and ask about it.
-- AI highlights of contributions, methods, results and limitations, kept only if found in the text.
+- AI highlights of the problem, the claim, the method and the results, kept only if found in the text.
 - Citation cards: click `[12]` in the text to see the verified reference, copy its BibTeX or add it to
   your library. Hover links to preview figures, sections and equations.
 - Equations: hover a display equation and press **fx** for editable LaTeX with a live preview.

@@ -287,13 +287,13 @@ def test_doi_on_page_one_is_used_only_if_it_is_this_papers(tmp_path):
 # ---------------- AI features (echo provider) ----------------
 def test_highlight_anchoring():
     from snowlit.ai.features import _anchor, _parse_highlights
-    pg = ["We introduce the Segment Anything project.\nOur model is promptable.", "Limitations. The model can miss fine structures."]
+    pg = ["We introduce the Segment Anything project.\nOur model is promptable.", "Prior models can miss fine structures."]
     txt = json.dumps({"highlights": [
-        {"text": "We introduce the Segment Anything project.", "category": "contribution", "page": 9},
+        {"text": "We introduce the Segment Anything project.", "category": "claim", "page": 9},
         {"text": "This sentence does not exist anywhere in the paper.", "category": "result"},
-        {"text": "The model can miss fine structures.", "category": "limitation"}]})
+        {"text": "Prior models can miss fine structures.", "category": "problem"}]})
     items = _anchor(_parse_highlights("```json\n" + txt + "\n```"), pg)
-    assert [i["page"] for i in items] == [1, 2] and items[1]["category"] == "limitation"
+    assert [i["page"] for i in items] == [1, 2] and items[1]["category"] == "problem"
 
 
 def test_server_endpoints(tmp_path, monkeypatch):

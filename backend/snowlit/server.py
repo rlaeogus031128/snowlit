@@ -728,7 +728,7 @@ def put_note(pid: str, body: NoteIn):
 
 @app.get("/api/papers/{pid}/reader-notes")
 def paper_annotations(pid: str):
-    """The paper's tags, the reader's notes and the reader's own highlights (with their notes). No AI output."""
+    """The paper's tags, the reader's notes and the reader's own highlights and comments. No AI output."""
     try:
         return notes.of_paper(lib(), pid)
     except Exception as e:
@@ -737,7 +737,7 @@ def paper_annotations(pid: str):
 
 @app.get("/api/papers/{pid}/notes.md")
 def notes_markdown(pid: str, download: bool = False):
-    """Tags, notes and highlights as one Markdown file (the reader's language for its headings)."""
+    """Tags, notes, highlights and comments as one Markdown file (the reader's language for its headings)."""
     try:
         a = notes.of_paper(lib(), pid)
     except Exception as e:
@@ -749,15 +749,15 @@ def notes_markdown(pid: str, download: bool = False):
 
 @app.get("/api/reader-notes")
 def library_annotations(folder: str | None = None, tag: str = "", q: str = "", limit: int = 50):
-    """Papers the reader has written notes on or highlighted (newest added first, at most `limit`), each with
-    its tags, notes and highlights; papers with neither are left out."""
+    """Papers the reader has written notes on, highlighted or commented (newest added first, at most `limit`), each
+    with its tags, notes, highlights and comments; papers with none of these are left out."""
     L, out = lib(), []
     for p in _listed(L, folder, q, True, False, tag):
         try:
             a = notes.of_paper(L, p["id"])
         except KeyError:
             continue  # trashed meanwhile
-        if a["note"].strip() or a["highlights"]:
+        if a["note"].strip() or a["highlights"] or a["comments"]:
             out.append(a)
             if len(out) >= max(1, min(limit, 500)):
                 break
@@ -813,6 +813,17 @@ def translation_export(pid: str):
     try:
         L.get(pid)
         return ai.export_translation(L, pid, cfg())
+    except Exception as e:
+        _err(e)
+
+
+@app.delete("/api/papers/{pid}/ai-highlights/{hid}")
+def ai_highlight_delete(pid: str, hid: str):
+    L = lib()
+    try:
+        L.get(pid)
+        ai.delete_highlight(L, pid, hid)
+        return {"ok": True}
     except Exception as e:
         _err(e)
 

@@ -142,11 +142,12 @@ NOTE_CAP, HIGHLIGHT_CAP = 20_000, 300  # per paper in library-wide answers; get_
 
 
 def _reader_notes(a: dict, cap: bool = False) -> dict:
-    note, hl = a.get("note") or "", a.get("highlights") or []
+    note, hl, cm = a.get("note") or "", a.get("highlights") or [], a.get("comments") or []
     out = {"paper_id": a["id"], "title": a.get("title"), "bib_key": a.get("bib_key") or "", "tags": a.get("tags") or [],
            "notes": note[:NOTE_CAP] if cap else note,
-           "highlights": [{k: h.get(k) for k in ("page", "color", "text", "note")} for h in (hl[:HIGHLIGHT_CAP] if cap else hl)]}
-    if cap and (len(note) > NOTE_CAP or len(hl) > HIGHLIGHT_CAP):
+           "highlights": [{k: h.get(k) for k in ("page", "color", "text", "note")} for h in (hl[:HIGHLIGHT_CAP] if cap else hl)],
+           "comments": [{k: c.get(k) for k in ("page", "text", "note")} for c in (cm[:HIGHLIGHT_CAP] if cap else cm)]}
+    if cap and (len(note) > NOTE_CAP or len(hl) > HIGHLIGHT_CAP or len(cm) > HIGHLIGHT_CAP):
         out["truncated"] = True  # get_annotations(paper_id) has the rest
     return out
 
@@ -209,9 +210,10 @@ def _explanations(ai: dict, limit: int = 10) -> str:
 
 
 def _reader_section(a: dict) -> str:
-    """The reader's own tags, notes and highlights for the card (empty when there are none)."""
+    """The reader's own tags, notes, highlights and comments for the card (empty when there are none)."""
     note, hl, tags = (a.get("note") or "").strip(), a.get("highlights") or [], a.get("tags") or []
-    if not (note or hl or tags):
+    cm = a.get("comments") or []
+    if not (note or hl or cm or tags):
         return ""
     out = ["## Reader's notes", ""]
     if tags:
@@ -226,6 +228,14 @@ def _reader_section(a: dict) -> str:
                        + (f" — note: {' '.join(h['note'].split())[:400]}" if h.get("note") else ""))
         if len(hl) > 40:
             out.append(f"- … {len(hl) - 40} more (get_annotations)")
+        out.append("")
+    if cm:
+        out += ["### Reader's comments", ""]
+        for c in cm[:40]:
+            where = f"p. {c['page']}" if c.get("page") else "page ?"
+            out.append(f"- {where}: \"{' '.join(c['text'].split())[:400]}\" — {' '.join(c['note'].split())[:800]}")
+        if len(cm) > 40:
+            out.append(f"- … {len(cm) - 40} more (get_annotations)")
         out.append("")
     return "\n".join(out) + "\n"
 
@@ -300,19 +310,20 @@ _DESCRIPTIONS = {
     "add_reference": "Add one bibliography entry (by index) to the user's library, if it can be verified; the "
                      "record comes from dblp/Crossref/arXiv, never from the caller.",
     "get_annotations": "What the user wrote on one paper in Snowlit: its tags, their Markdown notes, and their own "
-                       "highlights in reading order (page, color, highlighted text, and the note typed on it). "
+                       "highlights (page, color, highlighted text) and comments (page, the text commented on, and "
+                       "the comment in note), each in reading order. "
                        "as_markdown=true returns the same as one Markdown document. The user's words, not AI "
                        "output; AI highlights and explanations are in get_ai_results.",
-    "list_annotations": "Papers the user has written notes on or highlighted, newest added first, each with its "
-                        "tags, notes and highlights (long ones cut, marked truncated: use get_annotations). "
+    "list_annotations": "Papers the user has written notes on, highlighted or commented, newest added first, each "
+                        "with its tags, notes, highlights and comments (long ones cut, marked truncated: use get_annotations). "
                         "Narrow with folder_id, tag (exact) or query (as in search_papers).",
     "get_ai_results": "Cached AI results for a paper (3-line summary, detailed summary, highlights, translated "
                       "selections, and explanations of passages or regions the reader asked for, with page). "
                       "Never runs AI.",
     "summarize": "Make (or return the cached) summary with the user's own AI connection: kind='summary3' "
                  "(three lines) or 'summary' (detailed). Uses the user's AI quota; refresh=true regenerates.",
-    "generate_highlights": "Make (or return the cached) AI highlights: key sentences tagged contribution/method/"
-                           "result/limitation, each found verbatim in the paper. Uses the user's AI quota.",
+    "generate_highlights": "Make (or return the cached) AI highlights: key sentences tagged problem (what existing work "
+                           "gets wrong) / claim (what the paper proposes) / method / result, each found verbatim in the paper. Uses the user's AI quota.",
     "ask_paper": "Ask a question about a paper; the user's AI answers from the whole paper with page citations. "
                  "Pass the returned chat_id to continue the same conversation instead of starting new ones.",
     "paper_card": "One Markdown card for a paper: metadata, BibTeX, 3-line summary, detailed summary, highlights, "

@@ -10,24 +10,30 @@ import EquationDialog from "./Equation";
 import CitationCard, { entryAt } from "./Citation";
 import { t, tn, type Key } from "./i18n";
 import { confirmBox } from "./dialogs";
+import MarkCard, { Swatches } from "./MarkCard";
+import { colorOfKey, inReadingOrder, isComment, splitNotes } from "./marks";
 import { typeLabel } from "./AISettings";
 import { decisionLabel, decisionUse } from "./decisions";
 import TagEditor from "./Tags";
 import { isDark, setTheme } from "./theme";
 import type { EqRegion, RefEntry } from "./api";
-import { BookMarked, Copy, Crop, Download, Highlighter, Languages, Library as LibraryIcon, ListTree, Lightbulb, MessageSquare, Minus, Moon,
+import { BookMarked, Copy, Crop, Download, Highlighter, Languages, Library as LibraryIcon, ListTree, Lightbulb, MessageSquare, MessageSquareText, Minus, Moon,
   NotebookPen, Plus, ChevronDown, GripVertical, RotateCw, Send, Settings as SettingsIcon, Sparkles, Square, Sun, Trash2, X } from "lucide-react";
 import type { CiteClick, LinkTarget } from "./PdfView";
 
-type Tab = "ai" | "highlights" | "notes" | "translate" | "bib";
-const CAT_LABEL: Record<string, Key> = { contribution: "reader.cat.contribution", method: "reader.cat.method", result: "reader.cat.result", limitation: "reader.cat.limitation" };
+type Tab = "ai" | "highlights" | "comments" | "notes" | "translate" | "bib";
+const CAT_LABEL: Record<string, Key> = { problem: "reader.cat.problem", claim: "reader.cat.claim", method: "reader.cat.method", result: "reader.cat.result" };
+/** Highlights picked by older versions: "contribution" is now "claim"; "limitation" is listed only where there are some. */
+const newCats = (hl: Highlight[]) => hl.map((h) => h.category === "contribution" ? { ...h, category: "claim" } : h);
+const shownCats = (hl: Highlight[]): [string, Key][] =>
+  [...Object.entries(CAT_LABEL), ...(hl.some((h) => h.category === "limitation") ? [["limitation", "reader.cat.limitation"] as [string, Key]] : [])];
 const TABS: [Tab, Key, typeof Sparkles][] = [["ai", "reader.tab.summary", Sparkles], ["highlights", "reader.tab.highlights", Highlighter],
+  ["comments", "reader.tab.comments", MessageSquareText],
   ["notes", "reader.tab.notes", NotebookPen], ["translate", "reader.tab.translate", Languages], ["bib", "reader.tab.bib", BookMarked]];
-const COLORS = ["yellow", "green", "blue", "pink"];
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const TR_MODES: ["off" | "overlay" | "hover", Key, Key][] = [["off", "reader.trOff", "reader.trOffHint"],
   ["overlay", "reader.trOverlay", "reader.trOverlayHint"], ["hover", "reader.trHover", "reader.trHoverHint"]];
-const SWATCH: Record<string, string> = { yellow: "#ffdd57", green: "#78cd96", blue: "#78aaeb", pink: "#f08cb4" };
+const newMarkId = () => "m_" + Math.random().toString(36).slice(2, 10);
 /** Same passage, whatever the line breaks: how a new selection finds its kept explanation. */
 const sameText = (a: string, b: string) => a.replace(/\s+/g, " ").trim() === b.replace(/\s+/g, " ").trim();
 
@@ -147,7 +153,8 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
   const [sum, setSum] = useState<AIText | null>(null);
   const [aiHl, setAiHl] = useState<Highlight[]>([]);
   const [hlBy, setHlBy] = useState<Answered | undefined>();
-  const [myHl, setMyHl] = useState<Highlight[]>([]);
+  const [myHl, setMyHl] = useState<Highlight[]>([]);  // the reader's highlights and comments
+  const [mark, setMark] = useState<{ ids: string[]; rect: DOMRect } | null>(null);  // the marks whose card is open
   // The reader's own notes on the paper (notes.md in its folder), saved a moment after typing stops.
   const [myNote, setMyNote] = useState("");
   const [noteState, setNoteState] = useState<"" | "editing" | "saving" | "saved" | "failed">("");
@@ -225,10 +232,10 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
   useEffect(() => {
     api.paper(id).then(setPaper).catch((e) => setErr(e.message));
     api.folders().then(setFolders);
-    api.aiCached(id).then((c) => { setS3(c.summary3); setSum(c.summary); setAiHl(c.highlights?.items || []); setHlBy(c.highlights || undefined); setNotes(c.translation_notes?.items || []); setExpls(c.explanations?.items || []); });
+    api.aiCached(id).then((c) => { setS3(c.summary3); setSum(c.summary); setAiHl(newCats(c.highlights?.items || [])); setHlBy(c.highlights || undefined); setNotes(c.translation_notes?.items || []); setExpls(c.explanations?.items || []); });
     blocksCache.current.clear(); fullRun.current = false; fullAbort.current?.abort(); setFull(null);
     api.translationStatus(id).then(setFull).catch(() => {});
-    api.annotations(id).then((a) => setMyHl(a.items || []));
+    api.annotations(id).then((a) => { mineRef.current = splitNotes(a.items || []); setMyHl(mineRef.current); });
     setMyNote(""); setNoteState(""); notePending.current = null;
     api.note(id).then((n) => { if (!notePending.current) setMyNote(n.text); }).catch(() => {});
     api.tags().then((ts) => setKnownTags(ts.map((x) => x.name))).catch(() => {});
@@ -287,6 +294,7 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
   }, []);
 
   const toPage = (n: number, text?: string) => pdf.current?.scrollToPage(n, text);
+  const toMark = (h: Highlight) => pdf.current?.scrollToPage(h.page, h.text, undefined, h.id);
   const setLiveKey = (key: string, patch: Partial<Live>) => setLive((l) => ({ ...l, [key]: { ...{ text: "", status: "" }, ...l[key], ...patch } }));
   const runStream = <T = AIText,>(key: string, kind: string, body: unknown, force = false) =>
     run(key, async () => {
@@ -298,7 +306,41 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
         }, force);
       } finally { setLive((l) => { const n = { ...l }; delete n[key]; return n; }); }
     });
-  const saveMine = (items: Highlight[]) => { setMyHl(items); api.saveAnnotations(id, items); };
+  // One save at a time, always of the latest list, so quick typing in a comment can't land out of order.
+  // A comment still empty is not saved.
+  const mineRef = useRef<Highlight[]>([]);
+  const saving = useRef(false), unsaved = useRef(false);
+  const editMine = async (fn: (items: Highlight[]) => Highlight[]) => {
+    mineRef.current = fn(mineRef.current); setMyHl(mineRef.current);
+    unsaved.current = true;
+    if (saving.current) return;
+    saving.current = true;
+    try {
+      while (unsaved.current) {
+        unsaved.current = false;
+        await api.saveAnnotations(id, mineRef.current.filter((h) => !isComment(h) || h.note?.trim()));
+      }
+    } catch (e: any) { setErr(e.message || String(e)); } finally { saving.current = false; }
+  };
+  const setMine = (mid: string, change: Partial<Highlight>) => editMine((xs) => xs.map((x) => x.id === mid ? { ...x, ...change } : x));
+  const closeMark = () => {
+    if (!mark) return;
+    setMark(null);
+    const empty = (h: Highlight) => isComment(h) && !h.note?.trim() && mark.ids.includes(h.id);
+    if (mineRef.current.some(empty)) editMine((xs) => xs.filter((h) => !empty(h)));
+  };
+  const deleteMark = (h: Highlight) => {
+    if (h.mine) { editMine((xs) => xs.filter((x) => x.id !== h.id)); return; }
+    setAiHl((xs) => xs.filter((x) => x.id !== h.id));
+    api.deleteAiHighlight(id, h.id).catch((e) => setErr(e.message || String(e)));
+  };
+  /** A new comment on these words, with its card open to write in (next to the highlights already on them). */
+  const commentOn = (s: { text: string; page: number; pos?: number }, rect: DOMRect, also: string[] = []) => {
+    const c: Highlight = { id: newMarkId(), text: s.text, page: s.page, pos: s.pos, category: "mine", mine: true, kind: "note", note: "",
+      at: Math.round(Date.now() / 1000) };
+    editMine((xs) => [...xs, c]);
+    window.getSelection()?.removeAllRanges(); setSel(null); setMark({ ids: [...also, c.id], rect });
+  };
 
   // The explain/translate card is a small window: it opens under the selection, or where the reader last put
   // it (dragged by its title bar), kept inside the PDF area.
@@ -460,7 +502,7 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
   };
   const askSel = (s: Selection) => { setQuote({ text: s.text, page: s.page }); setTab("ai"); setPanelOpen(true); setSel(null); setTimeout(() => composer.current?.focus(), 0); };
   const highlightSel = (s: Selection, color: string) => {
-    saveMine([...myHl, { id: "m_" + Math.random().toString(36).slice(2, 10), text: s.text, page: s.page, category: "mine", color, mine: true,
+    editMine((xs) => [...xs, { id: newMarkId(), text: s.text, page: s.page, pos: s.pos, category: "mine", color, mine: true,
       at: Math.round(Date.now() / 1000) }]);
     window.getSelection()?.removeAllRanges(); setSel(null);
   };
@@ -500,24 +542,30 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
     return () => removeEventListener("mousedown", close);
   }, [trMenu]);
   // explained passages come last, so a highlight or a translated selection on the same words wins
-  const shownHl = useMemo(() => [...(showAiHl ? aiHl : []), ...myHl,
+  // without the comments' words, so typing one doesn't redraw the pages
+  const marksKey = JSON.stringify(myHl.map(({ note, at, ...h }) => h));
+  const myMarks = useMemo<Highlight[]>(() => JSON.parse(marksKey), [marksKey]);
+  const shownHl = useMemo(() => [...(showAiHl ? aiHl : []), ...myMarks,
     ...notes.filter((n) => n.page).map((n) => ({ id: n.id, text: n.source, page: n.page!, category: "tr" }) as Highlight),
     ...(showEx ? expls.filter((e) => e.page && e.kind === "text").map((e) => ({ id: e.id, text: e.source, page: e.page!, category: "ex" }) as Highlight) : [])],
-  [showAiHl, aiHl, myHl, notes, showEx, expls]);
+  [showAiHl, aiHl, myMarks, notes, showEx, expls]);
   useEffect(() => { try { localStorage.setItem("snowlit.exmarks", showEx ? "on" : "off"); } catch { /* ignore */ } }, [showEx]);
   const paraWho = useMemo(() => (p?: Answered) => whoRef.current("translate", p), []);
   selKeys.current = (e) => {
     if (!sel || e.metaKey || e.ctrlKey || e.altKey) return;
     const el = e.target as HTMLElement;
     if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
-    // e.code is the physical key, so E/T/H also work with a Korean (or any non-Latin) input source.
-    if (e.code === "KeyE") { e.preventDefault(); explainSel(sel); }
+    // e.code is the physical key, so E/T/C/H also work with a Korean (or any non-Latin) input source.
+    const color = colorOfKey(e);
+    if (color) { e.preventDefault(); highlightSel(sel, color); }
+    else if (e.code === "KeyC") { e.preventDefault(); commentOn(sel, sel.rect); }
+    else if (e.code === "KeyE") { e.preventDefault(); explainSel(sel); }
     else if (e.code === "KeyT") { e.preventDefault(); translateSel(sel); }
     else if (e.code === "KeyH") { e.preventDefault(); highlightSel(sel, "yellow"); }
     else if (e.key === "Enter") { e.preventDefault(); askSel(sel); }
   };
   if (!paper) return <div className="center-msg">{err ? <p className="err">{err}</p> : <span className="spin" />}</div>;
-  const runHighlights = (use?: Use) => run("hl", () => api.ai<Answered & { items: Highlight[] }>(id, "highlights", use ? { use } : {}, aiHl.length > 0 || !!use)).then((r) => { if (r) { setAiHl(r.items); setHlBy(r); setShowAiHl(true); } });
+  const runHighlights = (use?: Use) => run("hl", () => api.ai<Answered & { items: Highlight[] }>(id, "highlights", use ? { use } : {}, aiHl.length > 0 || !!use)).then((r) => { if (r) { setAiHl(newCats(r.items)); setHlBy(r); setShowAiHl(true); } });
   const b = paper.bib;
 
   return (
@@ -564,7 +612,8 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
           <div className="rpdf" ref={rpdfRef}>
             {paper.has_pdf ? (
               <PdfView ref={pdf} url={transMode === "overlay" && trFile ? trFile : api.pdfUrl(id)} zoom={zoom} onZoom={setZoom} highlights={shownHl} captureMode={captureMode}
-                onPage={setPage} onNumPages={setNumPages} onSelect={setSel}
+                onPage={setPage} onNumPages={setNumPages} onSelect={(s) => { setSel(s); if (s) closeMark(); }}
+                onMark={(ids, rect) => { setSel(null); setMark({ ids, rect }); }}
                 onCapture={(c) => setCap(c)} onCaptureEnd={() => setCaptureMode(false)} onLink={onLink} onCite={onCite}
                 previewText={async (l) => entryAt(await references(), l.page, l.x, l.y, l.name)?.text ?? null}
                 showOutline={showOutline} onCloseOutline={() => setShowOutline(false)} initialPage={saved?.page}
@@ -580,17 +629,23 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
               </div>
             )}
             {sel && (
-              <div className="selmenu" role="menu" style={{ left: Math.min(innerWidth - 220, Math.max(8, sel.rect.left)), top: Math.min(innerHeight - 200, sel.rect.bottom + 8) }}
+              <div className="selmenu" role="menu" style={{ left: Math.min(innerWidth - 268, Math.max(8, sel.rect.left)), top: Math.min(innerHeight - 235, sel.rect.bottom + 8) }}
                 onMouseDown={(e) => e.preventDefault()}>
                 <button role="menuitem" onClick={() => explainSel(sel)}><Lightbulb size={15} aria-hidden /><span className="l">{t("reader.sel.explain")}</span><kbd>E</kbd></button>
                 <button role="menuitem" onClick={() => translateSel(sel)}><Languages size={15} aria-hidden /><span className="l">{t("reader.sel.translate")}</span><kbd>T</kbd></button>
-                <button role="menuitem" onClick={() => highlightSel(sel, "yellow")}><Highlighter size={15} aria-hidden /><span className="l">{t("reader.highlight")}</span>
-                  <span className="swatches">{COLORS.map((c) => <span key={c} className="swatch" role="button" aria-label={t("reader.highlight")} style={{ background: SWATCH[c] }}
-                    onClick={(e) => { e.stopPropagation(); highlightSel(sel, c); }} />)}</span><kbd>H</kbd></button>
+                <div className="selrow"><Highlighter size={15} aria-hidden /><span className="l">{t("reader.highlight")}</span>
+                  <Swatches onPick={(c) => highlightSel(sel, c)} /></div>
+                <button role="menuitem" onClick={() => commentOn(sel, sel.rect)}><MessageSquareText size={15} aria-hidden /><span className="l">{t("reader.comment")}</span><kbd>C</kbd></button>
                 <button role="menuitem" onClick={() => askSel(sel)}><MessageSquare size={15} aria-hidden /><span className="l">{t("reader.sel.ask")}</span><kbd>Enter</kbd></button>
                 <button role="menuitem" onClick={() => { copyText(sel.text); setSel(null); }}><Copy size={15} aria-hidden /><span className="l">{t("common.copy")}</span><kbd>{MAC ? "⌘C" : "Ctrl+C"}</kbd></button>
               </div>
             )}
+            {mark && (() => {
+              const items = [...(showAiHl ? aiHl : []), ...myHl].filter((h) => mark.ids.includes(h.id));
+              return items.length > 0 && <MarkCard key={mark.ids.join(" ")} items={items} at={mark.rect} onClose={closeMark}
+                onColor={(h, color) => { setMine(h.id, { color }); closeMark(); }} onNote={(h, note) => setMine(h.id, { note })}
+                onComment={(h) => commentOn(h, mark.rect, mark.ids)} onDelete={(h) => { deleteMark(h); if (items.length === 1) setMark(null); }} />;
+            })()}
             {cap && (
               <div className="popover" style={{ left: Math.min(innerWidth - 300, cap.rect.left), top: Math.min(innerHeight - 60, cap.rect.bottom + 8) }}>
                 <img className="cap-thumb" src={"data:image/png;base64," + cap.image} />
@@ -671,26 +726,26 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
                 <section className="aiblock">
                   <div className="sec-h"><h3>{t("reader.aiHighlights")}</h3>
                     <label className="check"><input type="checkbox" checked={showAiHl} onChange={(e) => setShowAiHl(e.target.checked)} /> {t("reader.showInText")}</label></div>
-                  <div className="legend">{Object.entries(CAT_LABEL).map(([k, l]) => <span key={k} className={"hl hl-" + k}>{t(l)}</span>)}</div>
+                  <div className="legend">{shownCats(aiHl).map(([k, l]) => <span key={k} className={"hl hl-" + k}>{t(l)}</span>)}</div>
                   {busy.hl ? <p className="muted"><span className="spin" /> {t("reader.picking")}</p>
                     : <button className={aiHl.length ? "link" : "ai"} onClick={() => runHighlights()}>
                         {!aiHl.length && <Sparkles size={15} aria-hidden />}{t(aiHl.length ? "reader.repick" : "reader.autoHighlight")}</button>}
                   <Who text={who("highlights", hlBy)} cfg={cfg} feature="highlights" onPick={busy.hl ? undefined : runHighlights} />
-                  {Object.keys(CAT_LABEL).map((cat) => {
+                  {shownCats(aiHl).map(([cat, label]) => {
                     const xs = aiHl.filter((h) => h.category === cat);
                     if (!xs.length) return null;
-                    return <div key={cat}><h4>{t(CAT_LABEL[cat])}</h4>
-                      {xs.map((h) => <div key={h.id} className={"hlitem hlb-" + cat} onClick={() => toPage(h.page, h.text)}>{h.text}<small> p.{h.page}</small></div>)}</div>;
+                    return <div key={cat}><h4>{t(label)}</h4>
+                      {xs.map((h) => <div key={h.id} className={"hlitem hlb-" + cat}><div className="q" onClick={() => toMark(h)}>{h.text}<small> p.{h.page}</small></div>
+                        <button className="icon" title={t("reader.highlightDelete")} aria-label={t("reader.highlightDelete")} onClick={() => deleteMark(h)}><Trash2 size={14} /></button></div>)}</div>;
                   })}
                 </section>
                 <section className="aiblock">
                   <h3>{t("reader.myHighlights")}</h3>
-                  {!myHl.length && <p className="hint">{t("reader.myHighlightsHint")}</p>}
-                  {myHl.map((h) => (
+                  {!myHl.some((h) => !isComment(h)) && <p className="hint">{t("reader.myHighlightsHint")}</p>}
+                  {myHl.filter((h) => !isComment(h)).sort(inReadingOrder).map((h) => (
                     <div key={h.id} className={"hlitem hlb-" + (h.color || "yellow")}>
-                      <div onClick={() => toPage(h.page, h.text)}>{h.text}<small> p.{h.page}</small></div>
-                      <input className="note" placeholder={t("reader.note")} value={h.note || ""} onChange={(e) => saveMine(myHl.map((x) => x.id === h.id ? { ...x, note: e.target.value } : x))} />
-                      <button className="link danger" onClick={() => saveMine(myHl.filter((x) => x.id !== h.id))}>{t("common.delete")}</button>
+                      <div className="q" onClick={() => toMark(h)}>{h.text}<small> p.{h.page}</small></div>
+                      <button className="icon" title={t("reader.highlightDelete")} aria-label={t("reader.highlightDelete")} onClick={() => deleteMark(h)}><Trash2 size={14} /></button>
                     </div>
                   ))}
                 </section>
@@ -720,6 +775,18 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
                   ))}
                 </section>
               </>}
+
+              {tab === "comments" && <section className="aiblock">
+                {!myHl.some(isComment) && <p className="hint">{t("reader.commentsHint")}</p>}
+                {myHl.filter(isComment).sort(inReadingOrder).map((h) => (
+                  <div key={h.id} className="note-item comment-item">
+                    <button type="button" className="src jump" title={t("reader.explJump")} onClick={() => toMark(h)}><span>{h.text}<small> p.{h.page}</small></span></button>
+                    <textarea rows={2} value={h.note || ""} placeholder={t("reader.commentPlaceholder")} aria-label={t("reader.comment")}
+                      onChange={(e) => setMine(h.id, { note: e.target.value })} />
+                    <div className="row between"><span />
+                      <button className="icon" title={t("reader.commentDelete")} aria-label={t("reader.commentDelete")} onClick={() => deleteMark(h)}><Trash2 size={14} /></button></div>
+                  </div>))}
+              </section>}
 
               {tab === "notes" && <>
                 <section className="aiblock">

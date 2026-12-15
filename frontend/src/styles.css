@@ -154,14 +154,24 @@ a.ptitle { display: block; width: fit-content; color: inherit; text-decoration: 
    layer and its marks off the printed lines until the page is drawn again */
 .react-pdf__Page .textLayer { overflow: clip; }
 .textLayer mark.hl { color: transparent; border-radius: 2px; padding: 1px 0; }
-/* AI highlights: a lamplight wash plus an underline in the category's colour (shape, not only colour, tells them
-   apart from your own highlights). The PDF page is always white, so the in-text wash is fixed. */
-.hl-contribution, .hl-method, .hl-result, .hl-limitation { background: rgba(233, 165, 75, .28); }
-.hl-contribution, .hlb-contribution { --cat: #b8792a; } .hl-method, .hlb-method { --cat: #456882; }
-.hl-result, .hlb-result { --cat: #2f8f7a; } .hl-limitation, .hlb-limitation { --cat: #b0483a; }
-.textLayer mark.hl-contribution, .textLayer mark.hl-method, .textLayer mark.hl-result, .textLayer mark.hl-limitation { box-shadow: inset 0 -2px 0 var(--cat); }
-.hlb-contribution, .hlb-method, .hlb-result, .hlb-limitation { background: var(--fire-wash); border-left: 3px solid var(--cat); border-radius: 0 var(--r-sm) var(--r-sm) 0 !important; }
-.legend .hl-contribution, .legend .hl-method, .legend .hl-result, .legend .hl-limitation { color: var(--ink); background: var(--fire-wash); box-shadow: inset 0 -2px 0 var(--cat); border-radius: var(--r-xs); }
+/* Highlight colours 1-5 (marks.ts): a wash that gives #ffcfff, #ffffcf, #cfffcf, #cfffff, #ffcfcf on the page, which
+   is always white, and a dark twin for lines. AI highlights use 1-4 for problem, claim, method, result, with an
+   underline (shape, not only colour, tells them apart from your own). */
+.hl-purple, .hl-problem, .hlb-purple, .hlb-problem { --wash: rgba(255, 0, 255, .19); --cat: #a83fa8; }
+.hl-yellow, .hl-claim, .hlb-yellow, .hlb-claim { --wash: rgba(255, 255, 0, .19); --cat: #a08a10; }
+.hl-green, .hl-method, .hlb-green, .hlb-method { --wash: rgba(0, 255, 0, .19); --cat: #2f9440; }
+.hl-cyan, .hl-result, .hlb-cyan, .hlb-result { --wash: rgba(0, 255, 255, .19); --cat: #168ca0; }
+.hl-red, .hlb-red { --wash: rgba(255, 0, 0, .19); --cat: #c04a4a; }
+/* made by older versions */
+.hl-limitation, .hlb-limitation { --wash: rgba(120, 130, 140, .2); --cat: #66727d; }
+.hl-blue, .hlb-blue { --wash: rgba(120, 170, 235, .42); --cat: #456fb0; } .hl-pink, .hlb-pink { --wash: rgba(240, 140, 180, .42); --cat: #b04a78; }
+mark.hl-edit, .legend .hl { background: var(--wash, transparent); }
+.textLayer mark.hl-problem, .textLayer mark.hl-claim, .textLayer mark.hl-method, .textLayer mark.hl-result, .textLayer mark.hl-limitation,
+.legend .hl { box-shadow: inset 0 -2px 0 var(--cat); }
+.legend .hl { color: var(--ink); }
+/* comments: a slate underline, over whatever colour the words have */
+.textLayer mark.hl-note { box-shadow: inset 0 -2px 0 #456882; }
+.textLayer mark.hl-edit { cursor: pointer; } .textLayer mark.hl-edit.hot { outline: 1.5px solid rgba(29, 43, 56, .5); }
 /* translated passages (selection translation notes): a lamplight underline you can click */
 .textLayer mark.hl-tr { background: rgba(233, 165, 75, .1); box-shadow: inset 0 -1.5px 0 #b8792a; cursor: pointer; }
 /* explained passages: the lightest mark (a dotted underline, no wash), clickable to see the kept answer */
@@ -196,15 +206,13 @@ a.ptitle { display: block; width: fit-content; color: inherit; text-decoration: 
   padding: 7px 9px; border-radius: 7px; text-align: left; white-space: normal; }
 .trmenu button:hover { background: var(--sunk); } .trmenu button.on { background: var(--acc2); }
 .trmenu button small { color: var(--ink2); font-size: 11.5px; line-height: 1.35; }
-/* your own highlights: plain fills */
-.hl-yellow { background: rgba(255, 221, 87, .55); } .hl-green { background: rgba(120, 205, 150, .45); }
-.hl-blue { background: rgba(120, 170, 235, .42); } .hl-pink { background: rgba(240, 140, 180, .42); }
-.hlb-yellow { background: rgba(255, 221, 87, .3); } .hlb-green { background: rgba(120, 205, 150, .25); }
-.hlb-blue { background: rgba(120, 170, 235, .25); } .hlb-pink { background: rgba(240, 140, 180, .25); }
 .textLayer mark.flash { outline: 3px solid var(--acc); }
 .legend { display: flex; gap: 6px; margin-bottom: 8px; } .legend .hl { font-size: var(--fs-caption); padding: 1px 6px; border-radius: var(--r-xs); }
-.hlitem { padding: 7px 9px; border-radius: var(--r-sm); margin: 5px 0; cursor: pointer; font-size: var(--fs-ui-sm); line-height: 1.45; }
-.hlitem small { color: var(--ink2); } .hlitem .note { width: 100%; margin-top: 4px; font-size: var(--fs-meta); padding: 3px 6px; }
+.hlitem { display: flex; align-items: flex-start; gap: 4px; padding: 7px 4px 7px 9px; background: var(--wash); border-left: 3px solid var(--cat);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0; margin: 5px 0; font-size: var(--fs-ui-sm); line-height: 1.45; }
+.hlitem small { color: var(--ink2); } .hlitem .q { flex: 1; min-width: 0; cursor: pointer; }
+.comment-item textarea, .mark-card textarea { width: 100%; margin-top: 6px; resize: vertical; field-sizing: content; min-height: 3.6em; max-height: 40vh;
+  font: inherit; font-size: var(--fs-ui-sm); }
 .resizer { width: 5px; cursor: col-resize; background: var(--line); }
 .resizer:hover { background: var(--acc); }
 .rpanel { background: var(--panel); display: flex; flex-direction: column; min-width: 300px; }
@@ -257,12 +265,20 @@ a.ptitle { display: block; width: fit-content; color: inherit; text-decoration: 
 .popover .sep { width: 1px; height: 18px; background: var(--line); margin: 0 3px; }
 .popover .swatch { width: 18px; height: 18px; padding: 0; border-radius: 50%; border: 1px solid rgba(0,0,0,.1); }
 .selmenu { position: fixed; z-index: 30; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow);
-  width: 210px; padding: 4px; }
+  width: 260px; padding: 4px; }
+.selmenu .selrow { display: flex; align-items: center; gap: 6px; padding: 6px 8px; font-size: var(--fs-ui-sm); } .selmenu .selrow .l { flex: 1; }
+.mark-card { position: fixed; z-index: 30; width: 300px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg);
+  box-shadow: var(--shadow); padding: 8px; }
+.mark-card .acts { display: inline-flex; gap: 2px; margin-left: auto; } .mark-card .hint { margin: 0; }
 .selmenu button { width: 100%; background: none; color: var(--ink); border: 0; padding: 6px 8px; border-radius: var(--r-sm); font-size: var(--fs-ui-sm); }
 .selmenu button:hover { background: var(--sunk); }
 .selmenu button span.l { flex: 1; text-align: left; }
-.selmenu .swatches { display: inline-flex; gap: 4px; }
-.selmenu .swatch { width: 14px; height: 14px; padding: 0; border-radius: 50%; border: 1px solid rgba(0,0,0,.12); }
+.swatches { display: inline-flex; gap: 5px; }
+.swatches button.swatch { flex: none; width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 1px solid rgba(0, 0, 0, .18); color: #1d2b38;
+  font-size: var(--fs-caption); line-height: 1; justify-content: center; }
+.swatches button.swatch.on { outline: 2px solid var(--acc); outline-offset: 1px; }
+.swatches button.sw-purple { background: #ffcfff; } .swatches button.sw-yellow { background: #ffffcf; } .swatches button.sw-green { background: #cfffcf; }
+.swatches button.sw-cyan { background: #cfffff; } .swatches button.sw-red { background: #ffcfcf; }
 .cap-thumb { max-width: 90px; max-height: 50px; border: 1px solid var(--line); border-radius: var(--r-xs); }
 .card-float { position: fixed; z-index: 25; width: 430px; min-width: 260px; max-width: calc(100vw - 16px); max-height: 60vh; min-height: 90px;
   overflow: auto; resize: both; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow); padding: 0 14px 12px; }
@@ -437,7 +453,7 @@ a.ptitle { display: block; width: fit-content; color: inherit; text-decoration: 
 /* motion (docs/DESIGN.md): colour changes answer hover and press; floating surfaces fade in; nothing lifts or scales */
 button, .btn, .folder, .prow, .ai-row-head, .ai-kind, input, select, textarea, .composer .box {
   transition: background-color var(--dur-state) ease-out, border-color var(--dur-state) ease-out, color var(--dur-state) ease-out; }
-.popover, .selmenu, .card-float, .link-preview, .modal, .outline-panel.open { animation: surface-enter var(--dur-enter) var(--ease-enter); }
+.popover, .selmenu, .mark-card, .card-float, .link-preview, .modal, .outline-panel.open { animation: surface-enter var(--dur-enter) var(--ease-enter); }
 @keyframes surface-enter { from { opacity: 0; transform: translateY(4px); } }
 /* desktop app: a new version, bottom right, above everything but dialogs */
 .update-banner { position: fixed; right: 16px; bottom: 16px; z-index: 40; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;

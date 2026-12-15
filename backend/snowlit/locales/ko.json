@@ -176,6 +176,7 @@
   "notes.exportTags": "태그: {tags}",
   "notes.exportNotes": "노트",
   "notes.exportHighlights": "내 하이라이트",
+  "notes.exportComments": "내 주석",
   "notes.exportNone": "없음",
   "notes.exportPage": "{page}쪽"
 }

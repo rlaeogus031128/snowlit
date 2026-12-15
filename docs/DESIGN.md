@@ -236,7 +236,7 @@ Deliberately away from purple, a yellow moon on a night sky, and bright blue, wh
 | Status | ok, preprint, warn (soft fill + strong text) | same roles | bibliography status, notices |
 
 - **Rule: one accent, one AI light, one primary.** Mountain is the only interactive accent; Lamplight is
-  only for what the AI did or will do (AI buttons, AI highlights, AI results); Night fills at most one
+  only for what the AI did or will do (AI buttons, AI results); Night fills at most one
   primary button per view or group. No other hues except the status set and the user's own highlight
   colours. No decorative gradients.
 - **Rule: text never pure black or pure white.** Ink is a tinted near-black (`#1D2B38`) on light and an
@@ -245,8 +245,8 @@ Deliberately away from purple, a yellow moon on a night sky, and bright blue, wh
   faint text and badge text. Hierarchy comes from size and weight, never from fading text below AA.
   (Checked 2026-12-01: faint ink and the "verified" badge were raised to pass.)
 - **Rule: status is never colour alone.** A badge always carries its word ("DBLP 확인", "프리프린트"); AI
-  highlights differ from the user's by shape (a pale wash with an underline vs a plain fill), because amber
-  and yellow look alike to many colour-blind readers.
+  highlights use the user's colours 1-4 (problem, claim, method, result) and differ from the user's by shape
+  (an underline under the fill), and the sidebar lists them under their category's name.
 - **Rule: dark mode is built from the surface ladder**, not from shadows: canvas → surface → sunk, each
   separated by a hairline. Lamplight stays the same in both themes and always carries dark text.
 - PDF pages stay white in both themes. The theme follows the operating system; Settings can pin one.
@@ -284,9 +284,10 @@ counterparts): no bundled web fonts (principle 1), and Korean and English set to
   capture, translation view) in the middle; BibTeX copy on the right.
 - The right side: a panel and an icon rail that switches it (clicking the active icon folds the panel):
   AI (bibliography card, 3-line summary, detailed summary, conversation with the message box docked at the
-  bottom), highlights, translation, bibliography and folders.
-- Selecting text opens a vertical menu with shortcut keys: explain `E`, translate `T`, highlight `H` (with
-  colours), ask `Enter`, copy.
+  bottom), highlights, comments, notes and tags, translation, bibliography and folders.
+- Selecting text opens a vertical menu with shortcut keys: explain `E`, translate `T`, highlight `1`-`5` (a
+  colour each; `H` is yellow), comment `C`, ask `Enter`, copy. Pointing at a highlight or a comment outlines it;
+  a click opens a small card to recolour, comment or delete.
 
 **Library**
 - A list, not a table: title, authors, venue and year, then the bibliography status badge and the pinned

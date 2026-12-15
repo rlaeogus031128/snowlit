@@ -25,7 +25,7 @@ The desktop app (`desktop/`) shows the same browser UI in the OS webview and sta
   papers/<pid>/bib.json                the entry: record, rendered raw, status, pinned key, history (0444)
   papers/<pid>/identity.json           arXiv id, DOI, dblp key, pinned key (0444)
   papers/<pid>/paper.pdf
-  papers/<pid>/annotations.json        user highlights + notes
+  papers/<pid>/annotations.json        user highlights + comments (kind "note")
   papers/<pid>/text.json               extracted page text (derived, rebuildable)
   papers/<pid>/ai/summary3.json        cached AI outputs
   papers/<pid>/ai/summary.json
@@ -208,6 +208,7 @@ POST    /api/papers/{pid}/bib/accept-published
 POST    /api/bib/check-upgrades               GET /api/export.bib?folder=&include_sub=
 GET/PUT /api/papers/{pid}/annotations
 GET     /api/papers/{pid}/ai                  cached summary3 / summary / highlights / translation notes
+DELETE  /api/papers/{pid}/ai-highlights/{hid} one AI highlight
 POST    /api/papers/{pid}/ai/{kind}           non-streaming (summary3|summary|highlights|explain|translate)
 POST    /api/papers/{pid}/stream/{kind}       NDJSON (summary3|summary|explain|translate|translate-note|translate-blocks)
 GET     /api/papers/{pid}/blocks/{page}       paragraphs with boxes (code) and their translation if cached

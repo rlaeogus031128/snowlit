@@ -83,6 +83,7 @@ export type TranslationStatus = { total: number; done: number[]; file: string | 
 /** A display equation found from the PDF's fonts: rect = [x, y, w, h] as page fractions. */
 export type EqRegion = { rect: number[]; number: string | null; text: string };
 export type Highlight = { id: string; text: string; category: string; page: number; color?: string; note?: string; mine?: boolean;
+  kind?: "note" /* a comment on the text, not a highlight */; pos?: number /* where on the page: letters and digits before it */;
   at?: number /* when the reader made it (seconds) */ };
 export type Note = { text: string; updated_at: number };
 export type TagCount = { name: string; count: number };
@@ -331,6 +332,7 @@ export const api = {
   blocks: (id: string, page: number) => req<PageBlocks>("GET", `/api/papers/${id}/blocks/${page}`),
   translationStatus: (id: string) => req<TranslationStatus>("GET", `/api/papers/${id}/translation`),
   exportTranslation: (id: string) => req<TranslationStatus>("POST", `/api/papers/${id}/translation/export`),
+  deleteAiHighlight: (id: string, hid: string) => req("DELETE", `/api/papers/${id}/ai-highlights/${hid}`),
   deleteTranslationNote: (id: string, nid: string) => req("DELETE", `/api/papers/${id}/translation-notes/${nid}`),
   deleteExplanation: (id: string, eid: string) => req("DELETE", `/api/papers/${id}/explanations/${eid}`),
   ai: <T = AIText>(id: string, kind: string, body?: unknown, force = false) =>
