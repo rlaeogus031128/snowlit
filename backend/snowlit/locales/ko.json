@@ -179,7 +179,7 @@
   "notes.exportNone": "없음",
   "notes.exportPage": "{page}쪽",
   "bulkImport.help": "PDF, 폴더, ZIP, .bib 파일의 논문을 실행 중인 Snowlit에 한꺼번에 가져옵니다. 이미 있는 논문은 건너뜁니다.",
-  "bulkImport.helpPaths": "PDF 파일, 폴더, ZIP 파일 또는 .bib 파일 (여러 개 가능)",
+  "bulkImport.helpPaths": "PDF 파일, 폴더, ZIP 파일, .bib 파일, 또는 한 줄에 논문 하나씩 적은 .txt 목록 (arXiv 번호, DOI, 링크, 제목)",
   "bulkImport.helpFolder": "이 이름의 폴더에 넣습니다 (없으면 만듭니다). ZIP·폴더 안의 하위 폴더는 그 아래에 만들어집니다.",
   "bulkImport.helpFlat": "하위 폴더를 만들지 않고 모두 한 폴더에 넣습니다.",
   "bulkImport.helpTag": "가져온 논문 모두에 이 태그를 답니다.",
@@ -187,7 +187,7 @@
   "bulkImport.helpDryRun": "가져오지 않고 무엇을 가져올지만 보여 줍니다.",
   "bulkImport.helpUrl": "Snowlit 서버 주소 (기본: SNOWLIT_URL 또는 설정의 호스트·포트)",
   "bulkImport.helpToken": "서버에 토큰이 걸려 있으면 그 토큰",
-  "bulkImport.notInput": "PDF, 폴더, ZIP, .bib 파일이 아닙니다.",
+  "bulkImport.notInput": "PDF, 폴더, ZIP, .bib, .txt 파일이 아닙니다.",
   "bulkImport.badInput": "읽지 못함: {name} ({error})",
   "bulkImport.found": "PDF {pdfs}개, .bib {bibs}개를 찾았습니다.",
   "bulkImport.notRunning": "{url}에서 Snowlit이 실행 중이 아닙니다. 먼저 `snowlit`으로 켜 주세요 (또는 --url).",
@@ -202,5 +202,7 @@
   "bulkImport.bibStart": ".bib 가져오는 중: {name}",
   "bulkImport.bibFailed": ".bib 가져오기 실패: {name} ({error})",
   "bulkImport.bibDone": ".bib 완료: {name} (새 논문 {added}, 붙여 넣은 그대로 {pasted}, 기존 논문 정리 {filed}, 키 변경 {renamed}, 건너뜀 {skipped}, 실패 {failed})",
+  "bulkImport.titlesName": "목록의 제목 ({count}개)",
+  "bulkImport.unmatched": "제목 {count}개는 확실히 맞는 논문을 못 찾아서 넣지 않았습니다. 직접 넣거나, 목록에 arXiv 번호나 DOI를 적어 다시 실행하세요:",
   "bulkImport.summary": "끝: 추가 {added}, 이미 있음 {duplicate}, 실패 {failed}, 건너뜀 {skipped}. 다시 실행하면 빠진 것만 추가됩니다."
 }

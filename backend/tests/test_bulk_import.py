@@ -121,3 +121,79 @@ def test_cli_dry_run_lists_without_a_server(tmp_path, monkeypatch, capsys):
     assert B.main([str(z), "--folder", "Moonlight", "--dry-run"]) == 0
     out = capsys.readouterr().out
     assert "Moonlight/Vision" in out and "e.zip/top/b.pdf" in out
+
+
+def test_read_list_sorts_identifiers_from_titles():
+    q, t = B.read_list("﻿# my Moonlight library\n"
+                       "2301.00001\n"
+                       "https://arxiv.org/abs/1706.03762v5\n"
+                       "- doi: 10.1145/3292500.3330701.\n"
+                       "https://example.org/paper.pdf\n"
+                       "\n"
+                       "  Segment   Anything  \n"
+                       "Segment Anything\n"
+                       "ResNet 1512.03385 numbers in a title\n")
+    assert q == ["arXiv:2301.00001", "arXiv:1706.03762", "10.1145/3292500.3330701", "https://example.org/paper.pdf"]
+    # a number that looks like an arXiv id inside a title doesn't make it one; a title seen twice counts once
+    assert t == ["Segment Anything", "ResNet 1512.03385 numbers in a title"]
+    bib = B.titles_bib(["A {weird} title \\with braces"])
+    assert bib.count("@misc{") == 1 and "{weird}" not in bib and "\\" not in bib
+
+
+def test_collect_takes_a_txt_list_only_when_named(tmp_path):
+    lst = tmp_path / "moonlight.txt"
+    lst.write_text("2301.00001\n", encoding="utf-8")
+    d = tmp_path / "dir"
+    d.mkdir()
+    (d / "notes.txt").write_text("not a list", encoding="utf-8")
+    items, problems = B.collect([lst, d])
+    assert [(i.kind, i.name) for i in items] == [("list", "moonlight.txt")] and problems == []
+
+
+def test_list_imports_identifiers_and_reports_titles_without_a_sure_match(snowlit, tmp_path):
+    srv, server = snowlit
+    lst = tmp_path / "moonlight.txt"
+    lst.write_text("10.1145/3292500.3330701\nA Title Nobody Can Look Up Today\n", encoding="utf-8")
+    items, _ = B.collect([lst])
+    lines = []
+    rep = run(B.run_import(srv, items, folder="From Moonlight", tag="moonlight", say=lines.append))
+    assert len(rep.added) == 1 and rep.failed == []
+    L = server.lib()
+    papers = L.papers()
+    # the DOI became a paper in the folder, tagged; the title found no record (sources down), so it was not added
+    assert len(papers) == 1 and papers[0]["doi"] == "10.1145/3292500.3330701"
+    assert "moonlight" in papers[0].get("tags", [])
+    assert rep.titles == 1 and rep.unmatched == ["A Title Nobody Can Look Up Today"]
+    assert any("A Title Nobody Can Look Up Today" in x for x in lines)
+    # again: the DOI is already there
+    rep = run(B.run_import(srv, items, folder="From Moonlight", say=lines.append))
+    assert rep.added == [] and len(rep.duplicate) == 1
+
+
+def test_list_titles_found_surely_are_added_with_pdfs_and_tagged():
+    calls = []
+
+    class Fake:
+        async def folder(self, name, parent):
+            return "f1"
+
+        async def request(self, method, path, **kw):
+            raise AssertionError(path)
+
+        async def ndjson(self, path, body, on_status):
+            calls.append((path, body))
+            if path.endswith("preview"):
+                return {"id": "imp1", "rows": [{"i": 0, "kind": "new", "action": "add", "title": "Found"},
+                                               {"i": 1, "kind": "new", "action": "paste", "title": "Not sure"},
+                                               {"i": 2, "kind": "in_library", "action": "file", "title": "Had"}]}
+            return {"added": [{"i": 0, "id": "p1"}], "filed": [{"i": 2, "id": "p2"}]}
+
+        async def tag(self, ids, tag):
+            calls.append(("tag", ids, tag))
+
+    items = [B.Item("list", "l.txt", (), 0, lambda: b"Found\nNot sure\nHad\n")]
+    rep = run(B.run_import(Fake(), items, folder="M", tag="moonlight", say=lambda s: None))
+    apply = calls[1][1]
+    assert apply["choices"] == {"1": {"action": "skip"}} and apply["fetch_pdfs"] is True
+    assert apply["keep_keys"] is False and apply["folder"] == "f1"
+    assert ("tag", ["p1", "p2"], "moonlight") in calls and rep.unmatched == ["Not sure"]

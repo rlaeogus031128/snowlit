@@ -179,7 +179,7 @@
   "notes.exportNone": "None",
   "notes.exportPage": "p. {page}",
   "bulkImport.help": "Import the papers in PDF files, folders, ZIP files and .bib files into the running Snowlit at once. Papers already there are skipped.",
-  "bulkImport.helpPaths": "PDF files, folders, ZIP files or .bib files (one or more)",
+  "bulkImport.helpPaths": "PDF files, folders, ZIP files, .bib files, or .txt lists with one paper per line (arXiv id, DOI, link or title)",
   "bulkImport.helpFolder": "Put them in the folder with this name (made if missing). Subfolders inside a ZIP or folder go under it.",
   "bulkImport.helpFlat": "Put everything in one folder, without subfolders.",
   "bulkImport.helpTag": "Add this tag to every imported paper.",
@@ -187,7 +187,7 @@
   "bulkImport.helpDryRun": "Show what would be imported without importing it.",
   "bulkImport.helpUrl": "Snowlit server address (default: SNOWLIT_URL or the configured host and port)",
   "bulkImport.helpToken": "The server token, if the server requires one",
-  "bulkImport.notInput": "Not a PDF, folder, ZIP or .bib file.",
+  "bulkImport.notInput": "Not a PDF, folder, ZIP, .bib or .txt file.",
   "bulkImport.badInput": "Couldn't read {name} ({error})",
   "bulkImport.found": "Found {pdfs} PDFs and {bibs} .bib files.",
   "bulkImport.notRunning": "Snowlit is not running at {url}. Start it with `snowlit` first (or pass --url).",
@@ -202,5 +202,7 @@
   "bulkImport.bibStart": "Importing .bib: {name}",
   "bulkImport.bibFailed": "Couldn't import .bib {name} ({error})",
   "bulkImport.bibDone": ".bib done: {name} (new papers {added}, kept as pasted {pasted}, filed {filed}, keys renamed {renamed}, skipped {skipped}, failed {failed})",
+  "bulkImport.titlesName": "titles from the list ({count})",
+  "bulkImport.unmatched": "{count} titles had no sure match and were not added. Add them by hand, or put their arXiv id or DOI in the list:",
   "bulkImport.summary": "Done: added {added}, already there {duplicate}, failed {failed}, skipped {skipped}. Run it again to add only what is missing."
 }

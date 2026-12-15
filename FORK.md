@@ -21,7 +21,7 @@
 - **HTTP API**: `GET /api/tags`, `GET /api/papers?tag=`, `GET|PUT /api/papers/{id}/note`,
   `GET /api/papers/{id}/reader-notes`, `GET /api/papers/{id}/notes.md`, `GET /api/reader-notes`,
   `POST /api/papers/batch`의 `add_tag` / `remove_tag`.
-- **한꺼번에 가져오기** (`snowlit import`): PDF, 폴더, ZIP, `.bib`를 실행 중인 Snowlit에 한 번에 넣습니다.
+- **한꺼번에 가져오기** (`snowlit import`): PDF, 폴더, ZIP, `.bib`, 논문 목록(`.txt`)을 실행 중인 Snowlit에 한 번에 넣습니다.
   Moonlight에서 내보낸 PDF 묶음과 `.bib`를 옮기려고 만들었습니다. 아래 "다른 도구에서 옮겨 오기" 참고.
 - **데스크톱 앱 업데이트 주소**를 이 저장소로 바꿨습니다. 원본 릴리스가 고친 앱을 덮어쓰지 않습니다.
   (이 저장소에 릴리스가 없으면 업데이트 확인은 조용히 실패하고 끝납니다.)
@@ -41,18 +41,39 @@ snowlit                                       # 브라우저에서 열림 (기�
 
 ## 다른 도구에서 옮겨 오기 (Moonlight 등)
 
-```bash
-snowlit                                   # 먼저 켜 두기 (다른 터미널)
-snowlit import ~/Downloads/moonlight.zip ~/Downloads/library.bib --folder Moonlight --tag moonlight
+Moonlight에는 라이브러리를 한꺼번에 내보내는 기능이 없어서, 논문 목록을 적은 `.txt` 파일로 옮깁니다.
+한 줄에 논문 하나씩, arXiv 번호나 링크, DOI, PDF 링크, 또는 제목만 적으면 됩니다. `#`로 시작하는 줄은 무시합니다.
+
+```text
+# moonlight.txt
+2304.02643
+https://arxiv.org/abs/1706.03762
+10.1145/3292500.3330701
+Masked Autoencoders Are Scalable Vision Learners
 ```
 
-- ZIP이나 폴더 안의 하위 폴더는 `Moonlight` 아래 같은 이름의 폴더가 됩니다 (`--flat`이면 한 폴더에).
-- PDF는 평소 업로드와 똑같이 들어가서 서지 정보는 dblp·Crossref·arXiv에서 찾습니다. 논문이 많으면 조회 간격 때문에
-  한 편에 몇 초씩 걸립니다. 켜 두고 기다리면 됩니다.
-- `.bib`는 PDF를 다 넣은 뒤에 가져오므로 방금 넣은 논문과 맞춰지고, 인용 키를 그대로 씁니다 (`--new-keys`면 새로 만듦).
+```bash
+snowlit                                   # 먼저 켜 두기 (다른 터미널)
+snowlit import moonlight.txt --folder Moonlight --tag moonlight
+```
+
+- arXiv 번호는 PDF까지, DOI는 서지 정보만 받아 옵니다.
+- 제목만 적은 줄은 dblp·Crossref·arXiv에서 찾아 확실히 맞는 것만 넣고, arXiv에 있으면 PDF도 받습니다.
+  못 찾은 제목은 끝에 목록으로 보여 주니, 직접 넣거나 arXiv 번호·DOI를 적어 다시 실행하세요.
+- 조회 간격 때문에 한 편에 몇 초씩 걸립니다. 켜 두고 기다리면 됩니다.
 - 이미 있는 논문은 건너뜁니다. 중간에 끊겼으면 같은 명령을 다시 실행하세요.
+- Moonlight의 하이라이트·메모는 옮겨지지 않습니다.
+
+다른 도구에서 받은 PDF, 폴더, ZIP, `.bib`도 같은 명령으로 넣을 수 있습니다.
+
+```bash
+snowlit import ~/Downloads/papers.zip ~/Downloads/library.bib --folder Imported
+```
+
+- ZIP이나 폴더 안의 하위 폴더는 `--folder`로 준 폴더 아래 같은 이름의 폴더가 됩니다 (`--flat`이면 한 폴더에).
+- PDF는 평소 업로드와 똑같이 들어가서 서지 정보는 dblp·Crossref·arXiv에서 찾습니다.
+- `.bib`는 PDF를 다 넣은 뒤에 가져오므로 방금 넣은 논문과 맞춰지고, 인용 키를 그대로 씁니다 (`--new-keys`면 새로 만듦).
 - 먼저 `--dry-run`으로 무엇이 들어갈지 볼 수 있습니다.
-- Moonlight의 하이라이트·메모는 아직 못 가져옵니다 (내보내기 형식을 확인한 뒤 추가 예정).
 
 ## MCP 연결 (Claude Code 예시)
 

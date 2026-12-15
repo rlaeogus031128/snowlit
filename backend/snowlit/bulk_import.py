@@ -1,6 +1,8 @@
 """`snowlit import`: put many papers into the library at once, from what another reader exported.
 
-Takes PDF files, folders and ZIP files (such as a library export with one PDF per paper), plus `.bib` files.
+Takes PDF files, folders and ZIP files (such as a library export with one PDF per paper), `.bib` files, and
+`.txt` lists with one paper per line: an arXiv id or URL, a DOI, a PDF URL, or just the title (titles are looked
+up like `.bib` entries, and arXiv PDFs are fetched for the ones found).
 Every PDF goes through the normal upload import (identifiers read from the PDF, the bibliography looked up
 by the resolver), so records still come only from dblp, Crossref and arXiv. Folders inside a ZIP or a folder
 become Snowlit folders under the chosen one. A `.bib` goes through the `.bib` import after the PDFs, so its
@@ -13,6 +15,7 @@ an interruption only adds what is missing. Nothing is extracted to disk: ZIP mem
 from __future__ import annotations
 
 import json
+import re
 import os
 import sys
 import zipfile
@@ -23,6 +26,7 @@ from typing import Callable, Iterable
 import httpx
 
 from . import config, i18n
+from .bib.resolver import find_arxiv_id, find_doi
 from .i18n import t as tr
 
 MAX_PDF_BYTES = 200 * 1024 * 1024  # the same order as an upload; a bigger member is skipped, not read
@@ -32,7 +36,7 @@ MAX_BIB_BYTES = 20 * 1024 * 1024
 @dataclass
 class Item:
     """One PDF or .bib found in the inputs. `folders` is its folder path inside the input (outermost first)."""
-    kind: str               # "pdf" | "bib"
+    kind: str               # "pdf" | "bib" | "list"
     name: str               # what the user sees: the file name, or zip name + member
     folders: tuple[str, ...]
     size: int
@@ -46,6 +50,8 @@ class Report:
     failed: list[dict] = field(default_factory=list)
     skipped: list[dict] = field(default_factory=list)
     bib: list[dict] = field(default_factory=list)
+    titles: int = 0         # lines of a list that were only a title (looked up through the .bib import)
+    unmatched: list[str] = field(default_factory=list)  # titles with no sure record: not added, listed for the user
 
 
 def _hidden(parts: Iterable[str]) -> bool:
@@ -107,8 +113,9 @@ def collect(paths: Iterable[str | Path]) -> tuple[list[Item], list[dict]]:
                 items += _from_dir(p)
             elif p.suffix.lower() == ".zip":
                 items += _from_zip(p)
-            elif _kind(p.name) and p.is_file():
-                items.append(Item(_kind(p.name), p.name, (), p.stat().st_size, p.read_bytes))
+            elif (kind := _kind(p.name) or ("list" if p.suffix.lower() == ".txt" else None)) and p.is_file():
+                # a .txt list counts only when named itself: one inside a folder or ZIP is likely a readme
+                items.append(Item(kind, p.name, (), p.stat().st_size, p.read_bytes))
             else:
                 problems.append({"name": str(raw), "message": tr("bulkImport.notInput")})
         except (OSError, zipfile.BadZipFile) as e:
@@ -184,12 +191,45 @@ class Server:
                                                                   "tag": tag})
 
 
+def read_list(text: str) -> tuple[list[str], list[str]]:
+    """A list's lines as import queries (arXiv id, DOI or URL, as the server's import takes them) and titles.
+    Empty lines and lines starting with # are left out; a line seen twice counts once."""
+    queries: list[str] = []
+    titles: list[str] = []
+    for line in dict.fromkeys(" ".join(x.replace("\ufeff", "").split()).lstrip("-*\u2022 ")
+                              for x in text.splitlines()):
+        if not line or line.startswith("#"):
+            continue
+        arx = find_arxiv_id(line)  # as the server's import reads one: said to be arXiv, or the bare id
+        if arx and ("arxiv" in line.lower() or re.fullmatch(r"\d{4}\.\d{4,5}(v\d+)?", line)):
+            queries.append(f"arXiv:{arx}")
+        elif find_doi(line):
+            queries.append(find_doi(line))
+        elif line.lower().startswith(("http://", "https://")):
+            queries.append(line)
+        else:
+            titles.append(line)
+    return queries, titles
+
+
+def titles_bib(titles: list[str]) -> str:
+    """Titles as a .bib the .bib import can look up (braces and backslashes taken out, so each stays one field)."""
+    clean = lambda t: t.replace("\\", " ").replace("{", "").replace("}", "")
+    return "".join(f"@misc{{snowlitlist{n},\n  title = {{{clean(t)}}}\n}}\n\n" for n, t in enumerate(titles, 1))
+
+
 async def run_import(srv: Server, items: list[Item], *, folder: str = "", flat: bool = False, tag: str = "",
                      keep_keys: bool = True, say: Callable[[str], None] = print) -> Report:
     rep = Report()
     root = await srv.folder(folder, None) if folder else None
     pdfs = [i for i in items if i.kind == "pdf"]
     bibs = [i for i in items if i.kind == "bib"]
+    queries: list[tuple[str, Item]] = []
+    titles: list[str] = []
+    for it in (i for i in items if i.kind == "list"):
+        q, tt = read_list(it.read().decode("utf-8-sig", errors="replace"))
+        queries += [(x, it) for x in q]
+        titles += tt
     for n, it in enumerate(pdfs, 1):
         row = {"name": it.name}
         try:
@@ -218,6 +258,29 @@ async def run_import(srv: Server, items: list[Item], *, folder: str = "", flat: 
         (rep.duplicate if dup else rep.added).append(row)
         say(tr("bulkImport.lineDuplicate" if dup else "bulkImport.lineAdded", n=n, total=len(pdfs),
                title=row["title"]))
+    for n, (q, it) in enumerate(queries, 1):
+        row = {"name": q}
+        target = root
+        if not flat:
+            for part in it.folders:
+                target = await srv.folder(part, target)
+        try:
+            meta = (await srv.request("POST", "/api/import", json={"query": q, "folder": target})).json()
+        except SystemExit:
+            raise
+        except Exception as e:
+            rep.failed.append(row | {"message": str(e) or type(e).__name__})
+            say(tr("bulkImport.lineFailed", n=n, total=len(queries), name=q, error=str(e) or type(e).__name__))
+            continue
+        row |= {"id": meta.get("id"), "title": meta.get("title") or q}
+        dup = bool(meta.get("duplicate"))
+        (rep.duplicate if dup else rep.added).append(row)
+        say(tr("bulkImport.lineDuplicate" if dup else "bulkImport.lineAdded", n=n, total=len(queries),
+               title=row["title"]))
+    if titles:
+        rep.titles = len(titles)
+        bibs = bibs + [Item("titles", tr("bulkImport.titlesName", count=len(titles)), (), 0,
+                            lambda: titles_bib(titles).encode())]
     ids = [r["id"] for r in rep.added + rep.duplicate if r.get("id")]
     if tag and ids:
         await srv.tag(ids, tag)
@@ -230,8 +293,23 @@ async def run_import(srv: Server, items: list[Item], *, folder: str = "", flat: 
             say(tr("bulkImport.bibStart", name=it.name))
             plan = await srv.ndjson("/api/bib/import/preview", {"text": text, "name": Path(it.name).name},
                                     lambda s: say("  " + s))
-            res = await srv.ndjson("/api/bib/import/apply", {"id": plan["id"], "keep_keys": keep_keys,
-                                                             "folder": root}, lambda s: None)
+            listed = it.kind == "titles"
+            choices = {}
+            if listed:
+                # a bare title is added only when a record matched it surely: a near miss or a line that was not
+                # a title (copied from a page) would otherwise become a paper of its own. Those are listed instead.
+                for row in plan.get("rows") or []:
+                    if row.get("kind") == "new" and row.get("action") != "add":
+                        choices[str(row["i"])] = {"action": "skip"}
+                        rep.unmatched.append(row.get("title") or row.get("key") or "")
+            # made-up keys are not kept; arXiv PDFs are fetched for the papers a title found
+            res = await srv.ndjson("/api/bib/import/apply", {"id": plan["id"], "choices": choices,
+                                                             "keep_keys": keep_keys and not listed,
+                                                             "folder": root, "fetch_pdfs": listed}, lambda s: None)
+            if listed and tag:
+                ids = [x["id"] for k in ("added", "filed") for x in res.get(k) or [] if x.get("id")]
+                if ids:
+                    await srv.tag(ids, tag)
         except SystemExit:
             raise
         except Exception as e:
@@ -241,6 +319,10 @@ async def run_import(srv: Server, items: list[Item], *, folder: str = "", flat: 
         counts = {k: len(res.get(k) or []) for k in ("added", "pasted", "filed", "renamed", "skipped", "failed")}
         rep.bib.append({"name": it.name} | counts)
         say(tr("bulkImport.bibDone", name=it.name, **counts))
+    if rep.unmatched:
+        say(tr("bulkImport.unmatched", count=len(rep.unmatched)))
+        for t in rep.unmatched:
+            say("  - " + t)
     return rep
 
 
