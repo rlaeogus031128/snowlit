@@ -366,16 +366,17 @@ def delete_paper(pid: str):
 
 
 class BatchIn(BaseModel):
-    action: str  # trash | restore | purge | add_folder | remove_folder
+    action: str  # trash | restore | purge | add_folder | remove_folder | add_tag | remove_tag
     ids: list[str]
     folder: str | None = None
+    tag: str | None = None
 
 
 def _batch_dir(L, action: str, pid: str):
     return L.root / "trash" / pid if action in ("restore", "purge") else L.pdir(pid)
 
 
-def _batch_one(L, action: str, pid: str, folder: str | None) -> dict | None:
+def _batch_one(L, action: str, pid: str, folder: str | None, tag: str = "") -> dict | None:
     """One paper, read and changed under its lock. KeyError: it is gone (trashed, deleted or never there).
     Returns the {from, to} pair when a restore had to give the paper a new citation key."""
     check_id(pid)  # never an empty or odd id: purge_trash("") would empty the old trash
@@ -387,6 +388,14 @@ def _batch_one(L, action: str, pid: str, folder: str | None) -> dict | None:
     elif action == "purge":
         if not L.purge_trash(pid):
             raise KeyError(pid)
+    elif action in ("add_tag", "remove_tag"):
+        with L.locked(pid):
+            meta = L.get(pid)
+            old = meta.get("tags", [])
+            new = clean_tags([*old, tag]) if action == "add_tag" else [x for x in old if x.casefold() != tag.casefold()]
+            if new != old:
+                meta["tags"] = new
+                L.save_meta(meta)
     else:
         with L.locked(pid):  # fresh data, so a concurrent edit of the same paper is not lost
             meta = L.get(pid)
@@ -402,8 +411,11 @@ def papers_batch(body: BatchIn):
     """One action on several papers: each is tried; papers gone meanwhile are skipped, failures listed, and
     neither stops the rest. A read-only library (or paper) refuses the whole action before anything is written."""
     L = lib()
-    if body.action not in ("trash", "restore", "purge", "add_folder", "remove_folder"):
+    if body.action not in ("trash", "restore", "purge", "add_folder", "remove_folder", "add_tag", "remove_tag"):
         raise HTTPException(400, tr("server.badAction", action=body.action))
+    tag = " ".join((body.tag or "").split())[:60]
+    if body.action in ("add_tag", "remove_tag") and not tag:
+        raise HTTPException(400, tr("library.badTags"))
     if body.action in ("add_folder", "remove_folder") and not any(f["id"] == body.folder for f in L.folders()):
         raise HTTPException(404, tr("server.notFound"))
     ids = list(dict.fromkeys(body.ids))
@@ -418,7 +430,7 @@ def papers_batch(body: BatchIn):
     ok, skipped, failed, renamed = [], [], [], []
     for pid in ids:
         try:
-            if rk := _batch_one(L, body.action, pid, body.folder):
+            if rk := _batch_one(L, body.action, pid, body.folder, tag):
                 renamed.append({"id": pid} | rk)  # a cited key changed: the reader must be told
             ok.append(pid)
         except KeyError:

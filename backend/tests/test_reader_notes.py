@@ -101,3 +101,17 @@ def test_library_annotations_list_only_papers_with_notes_or_highlights(client):
     assert [r["id"] for r in rows] == [lit, noted] and plain not in {r["id"] for r in rows}
     assert [r["id"] for r in c.get("/api/reader-notes", params={"tag": "read"}).json()] == [lit]
     assert len(c.get("/api/reader-notes", params={"limit": 1}).json()) == 1
+
+
+def test_batch_adds_and_removes_a_tag(client):
+    c, server = client
+    L = server.lib()
+    a = L.create_paper({"title": "A"}, None)["id"]
+    b = L.create_paper({"title": "B"}, None)["id"]
+    c.patch(f"/api/papers/{a}", json={"tags": ["ViT"]})
+    r = c.post("/api/papers/batch", json={"action": "add_tag", "ids": [a, b, "p_000000000000"], "tag": " vit "}).json()
+    assert r["ok"] == [a, b] and r["skipped"] == ["p_000000000000"]
+    assert L.get(a)["tags"] == ["ViT"] and L.get(b)["tags"] == ["vit"]  # no second spelling on a
+    c.post("/api/papers/batch", json={"action": "remove_tag", "ids": [a, b], "tag": "VIT"})
+    assert L.get(a)["tags"] == [] and L.get(b)["tags"] == []
+    assert c.post("/api/papers/batch", json={"action": "add_tag", "ids": [a], "tag": "  "}).status_code == 400
