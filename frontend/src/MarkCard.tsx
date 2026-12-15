@@ -13,7 +13,7 @@ export function Swatches({ on, onPick }: { on?: string; onPick: (color: string) 
 }
 
 /** What a click on marked text opens: the highlights and comments on those words, to recolour, write or delete.
- * Keys: 1-5 recolour, C comments, Delete removes (when there is one mark to remove), Esc closes. */
+ * Keys: 1-5 recolour, C comments, R (or Delete) removes the highlight, never a written comment, Esc closes. */
 export default function MarkCard({ items, at, onColor, onNote, onComment, onDelete, onClose }: {
   items: Highlight[]; at: DOMRect; onColor: (h: Highlight, color: string) => void; onNote: (h: Highlight, text: string) => void;
   onComment: (h: Highlight) => void; onDelete: (h: Highlight) => void; onClose: () => void;
@@ -28,7 +28,7 @@ export default function MarkCard({ items, at, onColor, onNote, onComment, onDele
     const color = colorOfKey(e);
     if (color && mine.length) { e.preventDefault(); onColor(mine[mine.length - 1], color); }
     else if (e.code === "KeyC" && !comments.length && last) { e.preventDefault(); onComment(last); }
-    else if ((e.key === "Delete" || e.key === "Backspace") && items.length === 1) { e.preventDefault(); onDelete(items[0]); }
+    else if ((e.code === "KeyR" || e.key === "Delete" || e.key === "Backspace") && last && !e.repeat) { e.preventDefault(); onDelete(last); }
   };
   const now = useRef({ key, onClose });
   now.current = { key, onClose };
@@ -49,12 +49,12 @@ export default function MarkCard({ items, at, onColor, onNote, onComment, onDele
         <span className="acts">
           {!comments.length && h === last && <button type="button" className="icon" title={t("reader.comment") + " (C)"} aria-label={t("reader.comment")}
             onClick={() => onComment(h)}><MessageSquareText size={16} /></button>}
-          <button type="button" className="icon" title={t("reader.highlightDelete")} aria-label={t("reader.highlightDelete")}
+          <button type="button" className="icon" title={t("reader.highlightDelete") + " (R)"} aria-label={t("reader.highlightDelete")}
             onClick={() => onDelete(h)}><Trash2 size={16} /></button>
           {i === 0 && close}
         </span></div>)}
       {comments.map((h, i) => <div key={h.id}>
-        <textarea autoFocus={i === 0} rows={3} value={h.note || ""} placeholder={t("reader.commentPlaceholder")} aria-label={t("reader.comment")}
+        <textarea autoFocus={i === 0 && !h.note /* a new one: otherwise the keys act on the marks */} rows={3} value={h.note || ""} placeholder={t("reader.commentPlaceholder")} aria-label={t("reader.comment")}
           onChange={(e) => onNote(h, e.target.value)} />
         <div className="row between"><span className="hint">{t("reader.commentSaved")}</span><span className="acts">
           <button type="button" className="icon" title={t("reader.commentDelete")} aria-label={t("reader.commentDelete")}

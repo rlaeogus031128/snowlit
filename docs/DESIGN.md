@@ -287,7 +287,7 @@ counterparts): no bundled web fonts (principle 1), and Korean and English set to
   bottom), highlights, comments, notes and tags, translation, bibliography and folders.
 - Selecting text opens a vertical menu with shortcut keys: explain `E`, translate `T`, highlight `1`-`5` (a
   colour each; `H` is yellow), comment `C`, ask `Enter`, copy. Pointing at a highlight or a comment outlines it;
-  a click opens a small card to recolour, comment or delete.
+  a click opens a small card to recolour (`1`-`5`), comment (`C`) or delete (`R`).
 
 **Library**
 - A list, not a table: title, authors, venue and year, then the bibliography status badge and the pinned
