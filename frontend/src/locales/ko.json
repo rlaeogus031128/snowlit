@@ -527,6 +527,8 @@
   "reader.trHeading": "번역 보기",
   "reader.trOff": "원문",
   "reader.trOffHint": "번역을 겹치지 않아요",
+  "reader.trSplit": "나란히 보기",
+  "reader.trSplitHint": "왼쪽은 원문, 오른쪽은 번역이에요. 함께 스크롤되고, 보는 쪽부터 번역해요",
   "reader.trOverlay": "원문 자리에 번역",
   "reader.trOverlayHint": "문단마다 번역을 원래 자리에 넣은 PDF로 보여 줘요. 수식, 그림, 링크는 그대로예요",
   "reader.trHover": "마우스 올린 문단만",

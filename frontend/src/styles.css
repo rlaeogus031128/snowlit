@@ -140,6 +140,8 @@ a.ptitle { display: block; width: fit-content; color: inherit; text-decoration: 
 .zoom { width: 42px; text-align: center; font-size: var(--fs-meta); color: var(--ink2); }
 .rbody { flex: 1; display: flex; min-height: 0; }
 .rpdf { flex: 1; min-width: 0; position: relative; }
+.pdf-panes { position: absolute; inset: 0; display: flex; }
+.pdf-pane { flex: 1; min-width: 0; position: relative; } .pdf-pane + .pdf-pane { border-left: 1px solid var(--line); }
 .pdf-box { position: absolute; inset: 0; overflow: auto; padding: 18px 0 60px; background: var(--sunk); }
 
 .pdf-page { margin: 0 auto 14px; position: relative; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.12); }
@@ -149,6 +151,7 @@ a.ptitle { display: block; width: fit-content; color: inherit; text-decoration: 
   color: #fff; background: #456882; border: 0; border-radius: var(--r-sm); box-shadow: 0 1px 4px rgba(0,0,0,.2); cursor: pointer; }
 .eq-fx:hover { filter: brightness(1.1); }
 .page-num { position: absolute; left: calc(100% + 6px); bottom: 4px; font-size: var(--fs-caption); color: #999; }
+.pdf-pane:not(:only-child) .page-num { left: auto; right: 6px; }  /* no room beside the page */
 .textLayer ::selection { background: rgba(69, 104, 130, .32); }
 /* clip, not hidden: a hidden overflow can still be scrolled (scrollIntoView, find in page), which moves the text
    layer and its marks off the printed lines until the page is drawn again */

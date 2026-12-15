@@ -11,6 +11,7 @@ import CitationCard, { entryAt } from "./Citation";
 import { t, tn, type Key } from "./i18n";
 import { confirmBox } from "./dialogs";
 import MarkCard, { Swatches } from "./MarkCard";
+import { syncViews } from "./syncViews";
 import { colorOfKey, inReadingOrder, isComment, splitNotes } from "./marks";
 import { typeLabel } from "./AISettings";
 import { decisionLabel, decisionUse } from "./decisions";
@@ -31,8 +32,11 @@ const TABS: [Tab, Key, typeof Sparkles][] = [["ai", "reader.tab.summary", Sparkl
   ["comments", "reader.tab.comments", MessageSquareText],
   ["notes", "reader.tab.notes", NotebookPen], ["translate", "reader.tab.translate", Languages], ["bib", "reader.tab.bib", BookMarked]];
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-const TR_MODES: ["off" | "overlay" | "hover", Key, Key][] = [["off", "reader.trOff", "reader.trOffHint"],
+type TransMode = "off" | "split" | "overlay" | "hover";
+const TR_MODES: [TransMode, Key, Key][] = [["off", "reader.trOff", "reader.trOffHint"],
+  ["split", "reader.trSplit", "reader.trSplitHint"],
   ["overlay", "reader.trOverlay", "reader.trOverlayHint"], ["hover", "reader.trHover", "reader.trHoverHint"]];
+const noop = () => {};
 const newMarkId = () => "m_" + Math.random().toString(36).slice(2, 10);
 /** Same passage, whatever the line breaks: how a new selection finds its kept explanation. */
 const sameText = (a: string, b: string) => a.replace(/\s+/g, " ").trim() === b.replace(/\s+/g, " ").trim();
@@ -116,11 +120,12 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
   const [expls, setExpls] = useState<Explanation[]>([]);
   const [openEx, setOpenEx] = useState<Set<string>>(new Set());  // panel items shown in full
   const [showEx, setShowEx] = useState(() => localStorage.getItem("snowlit.exmarks") !== "off");
-  type TransMode = "off" | "overlay" | "hover";
   const [transMode, setTransMode] = useState<TransMode>(() => {
     const v = localStorage.getItem("snowlit.trmode");
-    return v === "overlay" || v === "hover" ? v : localStorage.getItem("snowlit.para") === "on" ? "hover" : "off";
+    return v === "split" || v === "overlay" || v === "hover" ? v : localStorage.getItem("snowlit.para") === "on" ? "hover" : "off";
   });
+  const split = transMode === "split";  // the original on the left, the translated PDF on the right
+  const trPdf = split || transMode === "overlay";
   const [trMenu, setTrMenu] = useState(false);
   // The translated PDF is rebuilt by the server from the cached paragraph translations; reload it (batched) when
   // pages have just been translated.
@@ -129,7 +134,7 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
   // The new file is fetched in the background and swapped in when it is ready, so the page never goes blank.
   const [trFile, setTrFile] = useState<string | null>(null);
   useEffect(() => {
-    if (transMode !== "overlay") return;
+    if (!trPdf) return;
     let alive = true;
     fetch(api.translatedPdfUrl(id, trVersion)).then(async (r) => {
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -138,7 +143,7 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
       setTrFile((old) => { if (old) setTimeout(() => URL.revokeObjectURL(old), 10000); return u; });
     }).catch((e) => alive && setErr(e.message || String(e)));
     return () => { alive = false; };
-  }, [transMode, trVersion, id]);
+  }, [trPdf, trVersion, id]);
   useEffect(() => () => { setTrFile((old) => { if (old) URL.revokeObjectURL(old); return null; }); }, [id]);
   useEffect(() => { if (!fullRun.current) api.translationStatus(id).then(setFull).catch(() => {}); }, [trVersion, id]);
   const pageTranslated = useMemo(() => () => {
@@ -217,6 +222,15 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
   const [attach, setAttach] = useState<{ image: string; page: number } | null>(null);
   const [live, setLive] = useState<Record<string, Live>>({});
   const pdf = useRef<PdfHandle>(null);
+  const pdfTr = useRef<PdfHandle>(null);  // the translation beside it
+  const sync = useRef<ReturnType<typeof syncViews> | null>(null);
+  const hasPdf = !!paper?.has_pdf;
+  useEffect(() => {
+    if (!split || !pdf.current || !pdfTr.current) return;
+    const s = sync.current = syncViews(pdf.current, pdfTr.current);
+    return () => { s.stop(); sync.current = null; };
+  }, [split, hasPdf]);
+  const jump: PdfHandle["scrollToPage"] = (...to) => { if (pdf.current) { sync.current?.lead(pdf.current); pdf.current.scrollToPage(...to); } };
   const chatEnd = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement | null>(null);
   // the box grows with what is typed (and with a placeholder that wraps in a narrow panel), up to its max-height
@@ -293,8 +307,8 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
     return () => removeEventListener("keydown", k);
   }, []);
 
-  const toPage = (n: number, text?: string) => pdf.current?.scrollToPage(n, text);
-  const toMark = (h: Highlight) => pdf.current?.scrollToPage(h.page, h.text, undefined, h.id);
+  const toPage = (n: number, text?: string) => jump(n, text);
+  const toMark = (h: Highlight) => jump(h.page, h.text, undefined, h.id);
   const setLiveKey = (key: string, patch: Partial<Live>) => setLive((l) => ({ ...l, [key]: { ...{ text: "", status: "" }, ...l[key], ...patch } }));
   const runStream = <T = AIText,>(key: string, kind: string, body: unknown, force = false) =>
     run(key, async () => {
@@ -396,7 +410,7 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
   };
   const jumpExpl = (e: Explanation) => {
     if (!e.page) return;
-    if (e.kind === "region") pdf.current?.scrollToPage(e.page, undefined, e.rect?.[1]);
+    if (e.kind === "region") jump(e.page, undefined, e.rect?.[1]);
     else toPage(e.page, e.source);
   };
   // A selection translation is kept as a note: its source gets an underline, the card can be reopened from it.
@@ -557,6 +571,7 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
     if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
     // e.code is the physical key, so E/T/C/H also work with a Korean (or any non-Latin) input source.
     const color = colorOfKey(e);
+    if (sel.translated && (color || ["KeyC", "KeyT", "KeyH"].includes(e.code))) return;  // marks go on the original
     if (color) { e.preventDefault(); highlightSel(sel, color); }
     else if (e.code === "KeyC") { e.preventDefault(); commentOn(sel, sel.rect); }
     else if (e.code === "KeyE") { e.preventDefault(); explainSel(sel); }
@@ -611,15 +626,23 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
         <div className="rbody">
           <div className="rpdf" ref={rpdfRef}>
             {paper.has_pdf ? (
-              <PdfView ref={pdf} url={transMode === "overlay" && trFile ? trFile : api.pdfUrl(id)} zoom={zoom} onZoom={setZoom} highlights={shownHl} captureMode={captureMode}
-                onPage={setPage} onNumPages={setNumPages} onSelect={(s) => { setSel(s); if (s) closeMark(); }}
-                onMark={(ids, rect) => { setSel(null); setMark({ ids, rect }); }}
-                onCapture={(c) => setCap(c)} onCaptureEnd={() => setCaptureMode(false)} onLink={onLink} onCite={onCite}
-                previewText={async (l) => entryAt(await references(), l.page, l.x, l.y, l.name)?.text ?? null}
-                showOutline={showOutline} onCloseOutline={() => setShowOutline(false)} initialPage={saved?.page}
-                equations={eqs} onEquation={(c) => { setSel(null); setCap(null); setEqCap(c); }}
-              onPageTranslated={pageTranslated}
-              transMode={transMode} getBlocks={getBlocks} translateBlocks={translateBlocks} paraWho={paraWho} onNote={openNote} />
+              (() => {
+                const both = { zoom, onZoom: setZoom, highlights: shownHl, snug: split, onCapture: setCap, onCaptureEnd: () => setCaptureMode(false), onLink, onCite,
+                  onMark: (ids: string[], rect: DOMRect) => { setSel(null); setMark({ ids, rect }); }, onNote: openNote,
+                  previewText: async (l: LinkTarget) => entryAt(await references(), l.page, l.x, l.y, l.name)?.text ?? null,
+                  equations: eqs, onEquation: (c: Capture) => { setSel(null); setCap(null); setEqCap(c); }, getBlocks, translateBlocks, paraWho, onPageTranslated: pageTranslated };
+                return <div className="pdf-panes">
+                  <div className="pdf-pane" role={split ? "group" : undefined} aria-label={split ? t("reader.trOff") : undefined}>
+                    <PdfView ref={pdf} {...both} url={transMode === "overlay" && trFile ? trFile : api.pdfUrl(id)} captureMode={captureMode}
+                      onPage={setPage} onNumPages={setNumPages} onSelect={(s) => { setSel(s); if (s) closeMark(); }} initialPage={saved?.page}
+                      showOutline={showOutline} onCloseOutline={() => setShowOutline(false)} transMode={split ? "off" : transMode} /></div>
+                  {split && <div className="pdf-pane" role="group" aria-label={t("reader.trTool")}>
+                    {/* its file is loaded again as pages get translated: the original then leads, so the place is kept */}
+                    <PdfView ref={pdfTr} {...both} url={trFile || api.pdfUrl(id)} captureMode={false} onPage={noop} initialPage={page}
+                      onNumPages={() => { if (pdf.current) sync.current?.lead(pdf.current); }}
+                      onSelect={(s) => { setSel(s && { ...s, translated: true }); if (s) closeMark(); }} transMode="overlay" /></div>}
+                </div>;
+              })()
             ) : (
               <div className="center-msg">
                 <p>{t("reader.noPdf")}</p>
@@ -632,10 +655,10 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
               <div className="selmenu" role="menu" style={{ left: Math.min(innerWidth - 268, Math.max(8, sel.rect.left)), top: Math.min(innerHeight - 235, sel.rect.bottom + 8) }}
                 onMouseDown={(e) => e.preventDefault()}>
                 <button role="menuitem" onClick={() => explainSel(sel)}><Lightbulb size={15} aria-hidden /><span className="l">{t("reader.sel.explain")}</span><kbd>E</kbd></button>
-                <button role="menuitem" onClick={() => translateSel(sel)}><Languages size={15} aria-hidden /><span className="l">{t("reader.sel.translate")}</span><kbd>T</kbd></button>
+                {!sel.translated && <><button role="menuitem" onClick={() => translateSel(sel)}><Languages size={15} aria-hidden /><span className="l">{t("reader.sel.translate")}</span><kbd>T</kbd></button>
                 <div className="selrow"><Highlighter size={15} aria-hidden /><span className="l">{t("reader.highlight")}</span>
                   <Swatches onPick={(c) => highlightSel(sel, c)} /></div>
-                <button role="menuitem" onClick={() => commentOn(sel, sel.rect)}><MessageSquareText size={15} aria-hidden /><span className="l">{t("reader.comment")}</span><kbd>C</kbd></button>
+                <button role="menuitem" onClick={() => commentOn(sel, sel.rect)}><MessageSquareText size={15} aria-hidden /><span className="l">{t("reader.comment")}</span><kbd>C</kbd></button></>}
                 <button role="menuitem" onClick={() => askSel(sel)}><MessageSquare size={15} aria-hidden /><span className="l">{t("reader.sel.ask")}</span><kbd>Enter</kbd></button>
                 <button role="menuitem" onClick={() => { copyText(sel.text); setSel(null); }}><Copy size={15} aria-hidden /><span className="l">{t("common.copy")}</span><kbd>{MAC ? "⌘C" : "Ctrl+C"}</kbd></button>
               </div>
@@ -657,7 +680,7 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
             )}
             {eqCap && <EquationDialog paperId={id} cap={eqCap} onClose={() => setEqCap(null)} />}
             {cite && <CitationCard paperId={id} entry={cite.entry} at={{ x: cite.x, y: cite.y }} onClose={() => setCite(null)}
-              onJump={(e) => { setCite(null); pdf.current?.scrollToPage(e.page, undefined, e.rect[1]); }}
+              onJump={(e) => { setCite(null); jump(e.page, undefined, e.rect[1]); }}
               onOpen={(pid) => { setCite(null); go(`/paper/${pid}`); }} />}
             {card && (
               <div className="card-float" style={{ left: card.x, top: card.y }}>

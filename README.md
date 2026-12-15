@@ -137,7 +137,8 @@ APPLE_SIGNING_IDENTITY="Developer ID Application: <name> (<team>)" \
 - If a PDF fails to open, the reader distinguishes viewer startup problems, missing or invalid files,
   password errors and server failures. You can still use the paper's bibliography.
 - 3-line and detailed summaries, and questions over the whole paper with `[p.N]` page citations.
-- Explain or translate a selection (both are kept with the paper), see each paragraph's translation on hover, or
+- Explain or translate a selection (both are kept with the paper), see each paragraph's translation on hover, read the
+  original and the translation side by side, or
   translate the whole paper into a Markdown file next to the PDF. Capture a figure or table and ask about it.
 - AI highlights of the problem, the claim, the method and the results, kept only if found in the text.
 - Citation cards: click `[12]` in the text to see the verified reference, copy its BibTeX or add it to

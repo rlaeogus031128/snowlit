@@ -21,7 +21,27 @@ function pdfLoadMessage(error: Error & { status?: number }) {
 }
 
 /** `id`: the mark to bring into view (exact, where `text` is only looked for). */
-export type PdfHandle = { scrollToPage: (n: number, text?: string, y?: number, id?: string) => void };
+export type PdfHandle = {
+  scrollToPage: (n: number, text?: string, y?: number, id?: string) => void;
+  /** the scrolling box, what is at its top, and a jump there: how two views are kept together (syncViews.ts) */
+  box: () => HTMLDivElement | null; place: () => Place | null; follow: (p: Place) => void;
+};
+/** What is at the top of the view: a page and how far into it (a fraction of its height), and the sideways scroll.
+ * Not pixels: a page not drawn yet has an estimated height, which can differ between two views. */
+export type Place = { page: number; at: number; left: number };
+
+function placeOf(el: HTMLElement): Place | null {
+  const pages = Array.from(el.querySelectorAll<HTMLElement>(".pdf-page")), y = el.scrollTop;
+  const p = pages.find((x) => x.offsetTop + x.offsetHeight > y) || pages[pages.length - 1];
+  return p ? { page: +p.dataset.page!, at: (y - p.offsetTop) / p.offsetHeight, left: el.scrollLeft } : null;
+}
+function moveTo(el: HTMLElement, { page, at, left }: Place) {
+  const p = el.querySelector<HTMLElement>(`.pdf-page[data-page="${page}"]`);
+  if (!p) return;
+  const y = Math.max(0, Math.min(p.offsetTop + at * p.offsetHeight, el.scrollHeight - el.clientHeight));
+  if (Math.abs(el.scrollTop - y) > 1) el.scrollTop = y;
+  if (Math.abs(el.scrollLeft - left) > 1) el.scrollLeft = left;
+}
 export const ZOOM_MIN = 0.4, ZOOM_MAX = 3;
 /** At most this many canvas pixels per page (about 64 MB): high zoom on a high-DPI screen stays bounded. */
 const MAX_CANVAS_PIXELS = 16_777_216;
@@ -31,7 +51,7 @@ const clampZoom = (z: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, +z.toFixe
 export type LinkTarget = { page: number; x: number | null; y: number; clientX: number; clientY: number; name?: string };
 export type CiteClick = { number: number; page: number; clientX: number; clientY: number };
 /** pos: letters and digits on the page before the selection, which tells one "loss" from the next. */
-export type Selection = { text: string; page: number; rect: DOMRect; pos?: number };
+export type Selection = { text: string; page: number; rect: DOMRect; pos?: number; translated?: boolean /* in the translation beside the original */ };
 /** frac = [x, y, w, h] as fractions of the page: a stable key for the same region at any zoom. */
 export type Capture = { image: string; page: number; rect: DOMRect; frac: number[]; label?: string };
 
@@ -252,6 +272,8 @@ const PdfView = forwardRef<PdfHandle, {
   equations?: Record<string, EqRegion[]>; onEquation?: (c: Capture) => void;
   /** pinch, Ctrl/Cmd+wheel and Ctrl/Cmd +/-/0 zoom the PDF only (not the whole page) */
   onZoom?: (z: number) => void;
+  /** one of two views side by side: narrower margins around the page */
+  snug?: boolean;
   /** paragraph translation: when on, visible pages load their paragraphs (and translation) and hovering a
    * paragraph shows its translation next to it */
   /** translation view: off, the translated PDF (overlay: `url` is then the translated file and pages being read get
@@ -267,7 +289,7 @@ const PdfView = forwardRef<PdfHandle, {
   onNote?: (id: string, rect: DOMRect) => void;
   /** a click on highlighted or commented text: the marks on it */
   onMark?: (ids: string[], rect: DOMRect) => void;
-}>(function PdfView({ url, zoom, highlights, captureMode, onPage, onNumPages, onSelect, onCapture, onCaptureEnd, onLink, onCite, previewText, showOutline, onCloseOutline, initialPage, equations, onEquation, onZoom, transMode = "off", getBlocks, translateBlocks, paraWho, onNote, onMark, onPageTranslated }, ref) {
+}>(function PdfView({ url, zoom, highlights, captureMode, onPage, onNumPages, onSelect, onCapture, onCaptureEnd, onLink, onCite, previewText, showOutline, onCloseOutline, initialPage, equations, onEquation, onZoom, snug, transMode = "off", getBlocks, translateBlocks, paraWho, onNote, onMark, onPageTranslated }, ref) {
   const paraMode = transMode === "hover", overlayMode = transMode === "overlay";
   const [hasOutline, setHasOutline] = useState<boolean | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -275,20 +297,30 @@ const PdfView = forwardRef<PdfHandle, {
   const pointer = useRef({ x: 0, y: 0 });
   const [num, setNum] = useState(0);
   const [loadError, setLoadError] = useState("");
-  const [boxW, setBoxW] = useState(800);
+  const [boxW, setBoxW] = useState(736);  // the room for a page: the box without its margins
   const [visible, setVisible] = useState<Set<number>>(new Set([1, 2]));
   const [cur, setCur] = useState(1);
+  const [onScreen, setOnScreen] = useState("");  // the pages in view (more than a sliver), as "2,3"
   const [aspects, setAspects] = useState<Record<number, number>>({});
   const [drag, setDrag] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
-  const width = Math.max(320, Math.min(boxW - 64, 1100) * zoom);
+  const width = Math.max(320, Math.min(boxW, 1100) * zoom);
   const defAspect = Object.values(aspects)[0] || 1.294;
 
+  const margins = useRef(snug);
+  margins.current = snug;
   useEffect(() => {
     const el = box.current!;
-    const ro = new ResizeObserver(() => setBoxW(el.clientWidth));
+    // the pages still have their old size here, so this is the place being read (the margins change with the box, too)
+    const ro = new ResizeObserver(() => { widthHold.current = placeOf(el); setBoxW(el.clientWidth - (margins.current ? 24 : 64)); });
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  // A new width (the side panel, a second view beside this one) resizes the pages: stay at the same place.
+  const widthHold = useRef<Place | null>(null);
+  useLayoutEffect(() => {
+    if (widthHold.current && !anchor.current) moveTo(box.current!, { ...widthHold.current, left: box.current!.scrollLeft });
+    widthHold.current = null;
+  }, [boxW]);
 
   // Keep a page anchored while page sizes change (restored position on open, zoom changes, the
   // panel next to the PDF settling). The anchor is dropped as soon as the reader scrolls, clicks or types.
@@ -440,18 +472,22 @@ const PdfView = forwardRef<PdfHandle, {
       const top = el.scrollTop, bottom = top + el.clientHeight;
       const vis = new Set<number>();
       let current = 1, best = -1;
-      el.querySelectorAll<HTMLElement>(".pdf-page").forEach((p) => {
+      const pages = el.querySelectorAll<HTMLElement>(".pdf-page"), shown: number[] = [];
+      if (!pages.length) return;  // a file is loading: the page being read has not changed
+      pages.forEach((p) => {
         const n = +p.dataset.page!;
         const pt = p.offsetTop, pb = pt + p.offsetHeight;
         if (pb > top - el.clientHeight && pt < bottom + el.clientHeight) vis.add(n);
         const overlap = Math.min(pb, bottom) - Math.max(pt, top);
         if (overlap > best) { best = overlap; current = n; }
+        if (overlap > 60) shown.push(n);
       });
       setVisible((old) => (old.size === vis.size && [...vis].every((v) => old.has(v)) ? old : vis));
       setPara((h) => (h ? null : h));  // the card is placed for the old scroll position
       currentRef.current = anchor.current ?? current;  // while anchored, the anchored page is the one being read
       onPage(currentRef.current);
       setCur(currentRef.current);
+      setOnScreen(shown.join());
     };
     update();
     el.addEventListener("scroll", update, { passive: true });
@@ -459,6 +495,9 @@ const PdfView = forwardRef<PdfHandle, {
   }, [num, width]);
 
   useImperativeHandle(ref, () => ({
+    box: () => box.current,
+    place: () => box.current && placeOf(box.current),
+    follow(p: Place) { anchor.current = null; moveTo(box.current!, p); },
     scrollToPage(n: number, text?: string, y?: number, id?: string) {
       anchor.current = null;
       const el = box.current!;
@@ -673,19 +712,19 @@ const PdfView = forwardRef<PdfHandle, {
       fns.current.getBlocks(n).then((d) => setParaData((o) => ({ ...o, [n]: d })))
         .catch(() => setParaData((o) => { const c = { ...o }; delete c[n]; return c; }));
     }
-  }, [transMode, visible]);
+  }, [transMode, visible, loads]);  // loads: a new file starts with no paragraphs
   // The translated-PDF view translates the page being read and the next one, once the reader has stayed on it a
-  // moment (scrolling past pages costs nothing).
+  // moment (scrolling past pages costs nothing). Beside the original, every page in view is being read.
   useEffect(() => {
-    if (!overlayMode) return;
+    if (!overlayMode || !num) return;
     const timer = window.setTimeout(() => {
-      for (const n of [cur, cur + 1]) {
+      for (const n of new Set([cur, ...(snug && onScreen ? onScreen.split(",").map(Number) : []), cur + 1])) {
         const d = dataRef.current.paraData[n];
         if (d && !d.items && !dataRef.current.trState[n]) translatePage(n);
       }
     }, 700);
     return () => window.clearTimeout(timer);
-  }, [overlayMode, cur, paraData]);
+  }, [overlayMode, cur, paraData, num, snug, onScreen]);
   useEffect(() => { setParaData({}); setTrState({}); }, [url]);
   const trWhy = useRef<Record<number, string>>({});  // why a page failed, on its badge (the notice may be gone)
   const translatePage = useCallback((n: number, force = false) => {
@@ -733,7 +772,7 @@ const PdfView = forwardRef<PdfHandle, {
     const y0 = Math.min(drag.y0, drag.y1), y1 = Math.max(drag.y0, drag.y1);
     setDrag(null);
     if (x1 - x0 < 12 || y1 - y0 < 12) return;
-    const pages = box.current!.querySelectorAll<HTMLElement>(".pdf-page");
+    const pages = (box.current!.closest(".rpdf") ?? box.current!).querySelectorAll<HTMLElement>(".pdf-page");  // either of two views
     for (const p of Array.from(pages)) {
       const canvas = p.querySelector("canvas");
       if (!canvas) continue;

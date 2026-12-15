@@ -254,6 +254,7 @@ extra `snowlit[mcp]`.
 
 - `api.ts`: fetch wrapper (server URL + token in localStorage), `stream()` NDJSON reader.
 - `Library.tsx`: folder tree (drag papers/folders), import box, upload/drop, search, `.bib` export.
+- `syncViews.ts`: keeps two PDF views at the same place (side-by-side translation): the one last touched leads.
 - `Reader.tsx`: PDF + side panel (요약 (summary) / 질문 (Q&A) / 하이라이트 (highlights) / 번역 (translation) / 서지·폴더 (bibliography/folder)), selection popover,
   region capture, streaming cards.
 - `PdfView.tsx`: internal links go through `onItemClick` (link target -> page + position): a target in the

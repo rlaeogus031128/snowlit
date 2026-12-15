@@ -527,6 +527,8 @@
   "reader.trHeading": "Translation view",
   "reader.trOff": "Original",
   "reader.trOffHint": "No translation over the text",
+  "reader.trSplit": "Side by side",
+  "reader.trSplitHint": "The original on the left, the translation on the right. They scroll together, and pages are translated as you read",
   "reader.trOverlay": "Translation in place",
   "reader.trOverlayHint": "Shows a PDF with each paragraph's translation where the paragraph was. Equations, figures and links stay",
   "reader.trHover": "Paragraph under the pointer",
