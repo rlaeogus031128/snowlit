@@ -21,6 +21,8 @@
 - **HTTP API**: `GET /api/tags`, `GET /api/papers?tag=`, `GET|PUT /api/papers/{id}/note`,
   `GET /api/papers/{id}/reader-notes`, `GET /api/papers/{id}/notes.md`, `GET /api/reader-notes`,
   `POST /api/papers/batch`의 `add_tag` / `remove_tag`.
+- **한꺼번에 가져오기** (`snowlit import`): PDF, 폴더, ZIP, `.bib`를 실행 중인 Snowlit에 한 번에 넣습니다.
+  Moonlight에서 내보낸 PDF 묶음과 `.bib`를 옮기려고 만들었습니다. 아래 "다른 도구에서 옮겨 오기" 참고.
 - **데스크톱 앱 업데이트 주소**를 이 저장소로 바꿨습니다. 원본 릴리스가 고친 앱을 덮어쓰지 않습니다.
   (이 저장소에 릴리스가 없으면 업데이트 확인은 조용히 실패하고 끝납니다.)
 
@@ -36,6 +38,21 @@ snowlit                                       # 브라우저에서 열림 (기�
 - 원본 데스크톱 앱과 설정 폴더·라이브러리 폴더를 같이 씁니다. 원본 앱이 켜져 있으면 그 서버가 8765 포트를
   쓰고 있으니, 원본 앱을 끄고 `snowlit`을 실행하세요.
 - 화면(`frontend/src`)을 고쳤다면 `cd frontend && npm install && npm run build`로 다시 빌드하세요.
+
+## 다른 도구에서 옮겨 오기 (Moonlight 등)
+
+```bash
+snowlit                                   # 먼저 켜 두기 (다른 터미널)
+snowlit import ~/Downloads/moonlight.zip ~/Downloads/library.bib --folder Moonlight --tag moonlight
+```
+
+- ZIP이나 폴더 안의 하위 폴더는 `Moonlight` 아래 같은 이름의 폴더가 됩니다 (`--flat`이면 한 폴더에).
+- PDF는 평소 업로드와 똑같이 들어가서 서지 정보는 dblp·Crossref·arXiv에서 찾습니다. 논문이 많으면 조회 간격 때문에
+  한 편에 몇 초씩 걸립니다. 켜 두고 기다리면 됩니다.
+- `.bib`는 PDF를 다 넣은 뒤에 가져오므로 방금 넣은 논문과 맞춰지고, 인용 키를 그대로 씁니다 (`--new-keys`면 새로 만듦).
+- 이미 있는 논문은 건너뜁니다. 중간에 끊겼으면 같은 명령을 다시 실행하세요.
+- 먼저 `--dry-run`으로 무엇이 들어갈지 볼 수 있습니다.
+- Moonlight의 하이라이트·메모는 아직 못 가져옵니다 (내보내기 형식을 확인한 뒤 추가 예정).
 
 ## MCP 연결 (Claude Code 예시)
 

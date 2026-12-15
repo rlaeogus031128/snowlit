@@ -1267,9 +1267,12 @@ def main():
     if sys.argv[1:2] == ["mcp"]:  # `snowlit mcp`: MCP server for AI agents (stdio), talks to a running Snowlit
         from .mcp_server import main as mcp_main
         return mcp_main(sys.argv[2:])
+    if sys.argv[1:2] == ["import"]:  # `snowlit import`: many PDFs / ZIPs / .bib files into the running Snowlit
+        from .bulk_import import main as import_main
+        return import_main(sys.argv[2:])
 
     import uvicorn
-    ap = argparse.ArgumentParser(prog="snowlit", description="Snowlit paper reader (`snowlit mcp` for the MCP server)")
+    ap = argparse.ArgumentParser(prog="snowlit", description="Snowlit paper reader (`snowlit mcp` for the MCP server, `snowlit import` to add many papers)")
     ap.add_argument("--host")
     ap.add_argument("--port", type=int)
     ap.add_argument("--library", help="library folder (e.g. inside Google Drive)")

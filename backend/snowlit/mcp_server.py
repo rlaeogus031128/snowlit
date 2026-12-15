@@ -373,10 +373,7 @@ def main(argv: list[str] | None = None) -> None:
         import mcp  # noqa: F401
     except ImportError:
         raise SystemExit("snowlit mcp needs the MCP SDK: pip install 'snowlit[mcp]'")
-    c = config.load()
-    host = c["server"]["host"]
-    url = a.url or config.env("URL") or f"http://{'127.0.0.1' if host in ('0.0.0.0', '') else host}:{c['server']['port']}"
-    token = a.token or c["server"].get("token") or ""
+    url, token = config.server_address(a.url, a.token)
     headers = {"x-snowlit-lang": "en"}  # messages for agents in English, like the tool descriptions
     if token:
         headers["x-snowlit-token"] = token

@@ -206,6 +206,15 @@ def load() -> dict:
     return runtime(load_stored())
 
 
+def server_address(url: str | None = None, token: str | None = None) -> tuple[str, str]:
+    """Where a local client (`snowlit mcp`, `snowlit import`) reaches the running server, and its token:
+    the given values, else SNOWLIT_URL / the configured host and port, and the configured token."""
+    c = load()
+    host = c["server"]["host"]
+    address = url or env("URL") or f"http://{'127.0.0.1' if host in ('0.0.0.0', '') else host}:{c['server']['port']}"
+    return address, token or c["server"].get("token") or ""
+
+
 def save(cfg: dict, library: str = "", token: str = "") -> None:
     data = copy.deepcopy(cfg)
     if library or token or env("LIBRARY") or env("TOKEN"):
