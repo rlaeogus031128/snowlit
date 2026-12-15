@@ -189,7 +189,7 @@
   "bulkImport.helpToken": "The server token, if the server requires one",
   "bulkImport.notInput": "Not a PDF, folder, ZIP, .bib or .txt file.",
   "bulkImport.badInput": "Couldn't read {name} ({error})",
-  "bulkImport.found": "Found {pdfs} PDFs and {bibs} .bib files.",
+  "bulkImport.found": "Found {pdfs} PDFs, {bibs} .bib files and {lists} lists.",
   "bulkImport.notRunning": "Snowlit is not running at {url}. Start it with `snowlit` first (or pass --url).",
   "bulkImport.token": "Snowlit refused the request: pass the server token (--token).",
   "bulkImport.noResult": "The server ended its answer without a result.",

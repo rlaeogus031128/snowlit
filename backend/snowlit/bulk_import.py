@@ -352,7 +352,7 @@ def main(argv: list[str] | None = None) -> int:
         print(tr("bulkImport.badInput", name=p["name"], error=p["message"]), file=sys.stderr)
     pdfs = sum(1 for i in items if i.kind == "pdf")
     bibs = sum(1 for i in items if i.kind == "bib")
-    print(tr("bulkImport.found", pdfs=pdfs, bibs=bibs))
+    print(tr("bulkImport.found", pdfs=pdfs, bibs=bibs, lists=sum(i.kind == "list" for i in items)))
     if a.dry_run:
         for i in items:
             where = "/".join(((a.folder,) if a.folder else ()) + (() if a.flat else i.folders)) or "-"
