@@ -18,13 +18,13 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Res
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, review, service, usage
+from . import config, notes, review, service, usage
 from .ai import features as ai
 from .ai import chatgpt, decisions
 from .ai import catalog
 from .ai.providers import Msg, ProviderError, make_provider, preview
 from .bib.bibtex import _UNICODE_LETTERS, parse_entry
-from .storage import Library, LibraryReadOnly, check_id
+from .storage import Library, LibraryReadOnly, check_id, clean_tags
 from . import i18n
 from .i18n import t as tr
 
@@ -262,8 +262,14 @@ def _review_summary(rv: dict | None) -> dict | None:
 
 
 @app.get("/api/papers")
-def list_papers(folder: str | None = None, q: str = "", include_sub: bool = True, unfiled: bool = False):
-    L = lib()
+def list_papers(folder: str | None = None, q: str = "", include_sub: bool = True, unfiled: bool = False,
+                tag: str = ""):
+    return [_summary(p) for p in _listed(lib(), folder, q, include_sub, unfiled, tag)]
+
+
+def _listed(L, folder: str | None = None, q: str = "", include_sub: bool = True, unfiled: bool = False,
+            tag: str = "") -> list[dict]:
+    """The library's papers in a folder (or unfiled), with a tag, matching a search; newest added first."""
     ps = L.papers()
     if unfiled:
         valid = {f["id"] for f in L.folders()}
@@ -271,10 +277,27 @@ def list_papers(folder: str | None = None, q: str = "", include_sub: bool = True
     elif folder:
         ids = L.descendants(folder) if include_sub else {folder}
         ps = [p for p in ps if set(p.get("folders", [])) & ids]
+    if tag.strip():
+        want = " ".join(tag.split()).casefold()
+        ps = [p for p in ps if any(isinstance(x, str) and x.casefold() == want for x in p.get("tags", []))]
     if q:
         words = _fold(q).split()
         ps = [p for p, hay in ((p, _searchable(p)) for p in ps) if all(w in hay for w in words)]
-    return [_summary(p) for p in ps]
+    return ps
+
+
+@app.get("/api/tags")
+def list_tags():
+    """Every tag in the library (trash aside) with how many papers carry it, most used first. Tags that differ only
+    in case are one tag, shown in its most used spelling (the newest paper's on a tie)."""
+    spellings: dict[str, dict[str, int]] = {}
+    for p in lib().papers():  # newest first
+        for tag in p.get("tags", []):
+            if isinstance(tag, str) and tag.strip():
+                seen = spellings.setdefault(tag.casefold(), {})
+                seen[tag] = seen.get(tag, 0) + 1
+    rows = [{"name": max(seen, key=seen.get), "count": sum(seen.values())} for seen in spellings.values()]
+    return sorted(rows, key=lambda r: (-r["count"], r["name"].casefold()))
 
 
 def _fold(s: str) -> str:
@@ -316,6 +339,11 @@ async def patch_paper(pid: str, request: Request):
         # the entry)
         own = meta.get("id_title") or meta.get("title")
         title = body.get("title") if "title" in body and body.get("title") != own else None
+        if "tags" in body:
+            try:
+                body["tags"] = clean_tags(body["tags"])
+            except ValueError as e:
+                _err(e)
         for k in ("folders", "tags", "title", "authors", "year"):
             if k in body and (k != "title" or title is not None):
                 meta[k] = body[k]
@@ -663,6 +691,65 @@ async def put_ann(pid: str, request: Request):
     data = await request.json()
     lib().write_blob(pid, "annotations", {"items": data.get("items", [])})
     return {"ok": True}
+
+
+# ---------------- the reader's notes, and everything the reader added (tags, notes, highlights) ----------------
+class NoteIn(BaseModel):
+    text: str
+
+
+@app.get("/api/papers/{pid}/note")
+def get_note(pid: str):
+    try:
+        return lib().read_note(pid)
+    except Exception as e:
+        _err(e)
+
+
+@app.put("/api/papers/{pid}/note")
+def put_note(pid: str, body: NoteIn):
+    try:
+        return lib().write_note(pid, body.text)
+    except Exception as e:
+        _err(e)
+
+
+@app.get("/api/papers/{pid}/reader-notes")
+def paper_annotations(pid: str):
+    """The paper's tags, the reader's notes and the reader's own highlights (with their notes). No AI output."""
+    try:
+        return notes.of_paper(lib(), pid)
+    except Exception as e:
+        _err(e)
+
+
+@app.get("/api/papers/{pid}/notes.md")
+def notes_markdown(pid: str, download: bool = False):
+    """Tags, notes and highlights as one Markdown file (the reader's language for its headings)."""
+    try:
+        a = notes.of_paper(lib(), pid)
+    except Exception as e:
+        _err(e)
+    name = re.sub(r"[^A-Za-z0-9_.:-]+", "-", a["bib_key"] or pid).strip("-") or pid
+    headers = {"Content-Disposition": f'attachment; filename="{name}-notes.md"'} if download else {}
+    return PlainTextResponse(notes.markdown(a), media_type="text/markdown; charset=utf-8", headers=headers)
+
+
+@app.get("/api/reader-notes")
+def library_annotations(folder: str | None = None, tag: str = "", q: str = "", limit: int = 50):
+    """Papers the reader has written notes on or highlighted (newest added first, at most `limit`), each with
+    its tags, notes and highlights; papers with neither are left out."""
+    L, out = lib(), []
+    for p in _listed(L, folder, q, True, False, tag):
+        try:
+            a = notes.of_paper(L, p["id"])
+        except KeyError:
+            continue  # trashed meanwhile
+        if a["note"].strip() or a["highlights"]:
+            out.append(a)
+            if len(out) >= max(1, min(limit, 500)):
+                break
+    return out
 
 
 # ---------------- AI ----------------

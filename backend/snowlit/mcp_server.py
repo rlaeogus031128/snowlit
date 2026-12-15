@@ -1,5 +1,6 @@
 """`snowlit mcp`: an MCP server (stdio) so AI agents can use Snowlit — search the library, import papers, read
-their text, copy BibTeX, and get or make summaries, highlights and answers.
+their text, copy BibTeX, read the reader's own tags, notes and highlights, and get or make summaries, highlights
+and answers.
 
 It is a thin client of the running Snowlit server: that process owns the library, the per-paper locks and
 the AI sign-ins (ChatGPT refresh tokens rotate), so a second writer here could race or sign the user out.
@@ -22,9 +23,10 @@ import httpx
 from . import config
 
 CARD_TEMPLATE = Path(__file__).parent / "templates" / "paper_card.md"
-TOOLS = ["search_papers", "list_folders", "get_paper", "import_paper", "read_text", "get_bibtex",
+TOOLS = ["search_papers", "list_folders", "list_tags", "get_paper", "import_paper", "read_text", "get_bibtex",
          "export_bibtex", "resolve_bibliography", "list_references", "lookup_reference", "add_reference",
-         "get_ai_results", "summarize", "generate_highlights", "ask_paper", "paper_card", "get_usage"]
+         "get_annotations", "list_annotations", "get_ai_results", "summarize", "generate_highlights", "ask_paper",
+         "paper_card", "get_usage"]
 
 
 class SnowlitUnavailable(RuntimeError):
@@ -62,18 +64,22 @@ def _authors(names: list[str] | None, n: int = 4) -> str:
 def _row(p: dict) -> dict:
     return {"id": p["id"], "title": p.get("title"), "authors": _authors(p.get("authors")), "year": p.get("year"),
             "venue": p.get("venue"), "bib_key": p.get("bib_key"), "bib_status": p.get("bib_status"),
-            "is_preprint": p.get("is_preprint"), "has_pdf": p.get("has_pdf")}
+            "is_preprint": p.get("is_preprint"), "has_pdf": p.get("has_pdf"), "tags": p.get("tags") or []}
 
 
 # ---------------- tools (plain async functions; registered on the MCP server below) ----------------
-async def search_papers(f: Snowlit, query: str = "", folder_id: str = "", limit: int = 30) -> dict:
-    params = {"q": query} | ({"folder": folder_id} if folder_id else {})
+async def search_papers(f: Snowlit, query: str = "", folder_id: str = "", tag: str = "", limit: int = 30) -> dict:
+    params = {"q": query} | ({"folder": folder_id} if folder_id else {}) | ({"tag": tag} if tag else {})
     ps = await f.call("GET", "/api/papers", params=params)
     return {"total": len(ps), "papers": [_row(p) for p in ps[:max(1, min(limit, 200))]]}
 
 
 async def list_folders(f: Snowlit) -> list[dict]:
     return [{"id": x["id"], "name": x["name"], "parent": x.get("parent")} for x in await f.call("GET", "/api/folders")]
+
+
+async def list_tags(f: Snowlit) -> list[dict]:
+    return await f.call("GET", "/api/tags")
 
 
 async def get_paper(f: Snowlit, paper_id: str) -> dict:
@@ -132,6 +138,32 @@ async def add_reference(f: Snowlit, paper_id: str, index: int) -> dict:
             "bib_key": (p.get("bib") or {}).get("key")}
 
 
+NOTE_CAP, HIGHLIGHT_CAP = 20_000, 300  # per paper in library-wide answers; get_annotations returns one paper whole
+
+
+def _reader_notes(a: dict, cap: bool = False) -> dict:
+    note, hl = a.get("note") or "", a.get("highlights") or []
+    out = {"paper_id": a["id"], "title": a.get("title"), "bib_key": a.get("bib_key") or "", "tags": a.get("tags") or [],
+           "notes": note[:NOTE_CAP] if cap else note,
+           "highlights": [{k: h.get(k) for k in ("page", "color", "text", "note")} for h in (hl[:HIGHLIGHT_CAP] if cap else hl)]}
+    if cap and (len(note) > NOTE_CAP or len(hl) > HIGHLIGHT_CAP):
+        out["truncated"] = True  # get_annotations(paper_id) has the rest
+    return out
+
+
+async def get_annotations(f: Snowlit, paper_id: str, as_markdown: bool = False) -> dict | str:
+    if as_markdown:
+        return await f.call("GET", f"/api/papers/{paper_id}/notes.md", text=True)
+    return _reader_notes(await f.call("GET", f"/api/papers/{paper_id}/reader-notes"))
+
+
+async def list_annotations(f: Snowlit, folder_id: str = "", tag: str = "", query: str = "", limit: int = 20) -> dict:
+    params = {"q": query, "limit": max(1, min(limit, 100))} | ({"folder": folder_id} if folder_id else {}) | \
+        ({"tag": tag} if tag else {})
+    rows = await f.call("GET", "/api/reader-notes", params=params)
+    return {"papers": [_reader_notes(a, cap=True) for a in rows]}
+
+
 def _ai(x: dict | None) -> dict | None:
     if not x:
         return None
@@ -176,11 +208,34 @@ def _explanations(ai: dict, limit: int = 10) -> str:
     return "## Reader's explanations\n\n" + "\n\n".join(one(e) for e in items) + "\n\n"
 
 
+def _reader_section(a: dict) -> str:
+    """The reader's own tags, notes and highlights for the card (empty when there are none)."""
+    note, hl, tags = (a.get("note") or "").strip(), a.get("highlights") or [], a.get("tags") or []
+    if not (note or hl or tags):
+        return ""
+    out = ["## Reader's notes", ""]
+    if tags:
+        out += ["Tags: " + ", ".join(f"#{x}" for x in tags), ""]
+    if note:
+        out += [note[:6000] + (" …" if len(note) > 6000 else ""), ""]
+    if hl:
+        out += ["### Reader's highlights", ""]
+        for h in hl[:40]:
+            where = f"p. {h['page']}" if h.get("page") else "page ?"
+            out.append(f"- {where} ({h.get('color')}): \"{' '.join(h['text'].split())[:400]}\""
+                       + (f" — note: {' '.join(h['note'].split())[:400]}" if h.get("note") else ""))
+        if len(hl) > 40:
+            out.append(f"- … {len(hl) - 40} more (get_annotations)")
+        out.append("")
+    return "\n".join(out) + "\n"
+
+
 async def paper_card(f: Snowlit, paper_id: str, generate: bool = False) -> str:
-    """The paper as one Markdown card: metadata, BibTeX, 3-line summary, summary, highlights, and the
-    explanations the reader kept (if any)."""
+    """The paper as one Markdown card: metadata, BibTeX, 3-line summary, summary, highlights, the reader's own
+    tags, notes and highlights, and the explanations the reader kept (if any)."""
     p = await get_paper(f, paper_id)
     bib = await get_bibtex(f, paper_id) if p["bib"]["status"] != "unresolved" else ""
+    mine = await f.call("GET", f"/api/papers/{paper_id}/reader-notes")
     ai = (await f.call("GET", f"/api/papers/{paper_id}/ai"))
     made = []
     if generate:
@@ -202,6 +257,7 @@ async def paper_card(f: Snowlit, paper_id: str, generate: bool = False) -> str:
         summary3=s3 or "(not generated)", summary=s or "(not generated)",
         highlights="\n".join(f"- [{h.get('category', '')}] {h.get('text', '')}" + (f" (p. {h['page']})" if h.get("page") else "")
                              for h in items[:20]) or "(not generated)",
+        reader=_reader_section(mine),
         explanations=_explanations(ai),
         notes=("Missing: " + ", ".join(missing) + ". `paper_card(generate=true)` or `summarize` creates them "
                "with the user's AI connection.") if missing else ("Generated now: " + ", ".join(made) if made else ""),
@@ -219,9 +275,12 @@ async def get_usage(f: Snowlit, period: str = "") -> dict:
 
 # ---------------- MCP wiring ----------------
 _DESCRIPTIONS = {
-    "search_papers": "Search the user's Snowlit library by title, author, venue or BibTeX key (empty query lists all). "
-                     "Returns compact rows with the Snowlit paper id used by the other tools.",
+    "search_papers": "Search the user's Snowlit library by title, author, venue, BibTeX key or tag (empty query lists "
+                     "all); folder_id and tag (exact, case-insensitive) narrow the list. Returns compact rows with "
+                     "the Snowlit paper id used by the other tools, and each paper's tags.",
     "list_folders": "List the library's folders (id, name, parent).",
+    "list_tags": "List the tags the user put on papers, with how many papers carry each (most used first). "
+                 "Pass a tag to search_papers or list_annotations to narrow to it.",
     "get_paper": "Metadata of one paper: authors, venue, year, ids, abstract, bibliography status and key, "
                  "and which AI results are already cached.",
     "import_paper": "Add a paper by arXiv id/URL, DOI or PDF URL. Bibliographic data is resolved by code from "
@@ -240,6 +299,13 @@ _DESCRIPTIONS = {
     "lookup_reference": "Identify one bibliography entry (by index from list_references) in dblp/Crossref/arXiv.",
     "add_reference": "Add one bibliography entry (by index) to the user's library, if it can be verified; the "
                      "record comes from dblp/Crossref/arXiv, never from the caller.",
+    "get_annotations": "What the user wrote on one paper in Snowlit: its tags, their Markdown notes, and their own "
+                       "highlights in reading order (page, color, highlighted text, and the note typed on it). "
+                       "as_markdown=true returns the same as one Markdown document. The user's words, not AI "
+                       "output; AI highlights and explanations are in get_ai_results.",
+    "list_annotations": "Papers the user has written notes on or highlighted, newest added first, each with its "
+                        "tags, notes and highlights (long ones cut, marked truncated: use get_annotations). "
+                        "Narrow with folder_id, tag (exact) or query (as in search_papers).",
     "get_ai_results": "Cached AI results for a paper (3-line summary, detailed summary, highlights, translated "
                       "selections, and explanations of passages or regions the reader asked for, with page). "
                       "Never runs AI.",
@@ -250,14 +316,14 @@ _DESCRIPTIONS = {
     "ask_paper": "Ask a question about a paper; the user's AI answers from the whole paper with page citations. "
                  "Pass the returned chat_id to continue the same conversation instead of starting new ones.",
     "paper_card": "One Markdown card for a paper: metadata, BibTeX, 3-line summary, detailed summary, highlights, "
-                  "and the explanations the reader kept. Shows cached parts only unless generate=true, which makes the missing ones with the user's AI.",
+                  "the user's own tags, notes and highlights, and the explanations the reader kept. Shows cached parts only unless generate=true, which makes the missing ones with the user's AI.",
     "get_usage": "Token usage of the user's AI connections on this machine (period: this_month | last_month | "
                  "all_time; empty = all three): calls, input and output tokens and seconds, by connection and model "
                  "and by feature. input/output are null when the provider reported no tokens; `unknown` counts "
                  "such calls. The log never leaves the machine.",
 }
-_READ_ONLY = {"search_papers", "list_folders", "get_paper", "read_text", "get_bibtex", "export_bibtex",
-              "list_references", "get_ai_results", "get_usage"}
+_READ_ONLY = {"search_papers", "list_folders", "list_tags", "get_paper", "read_text", "get_bibtex", "export_bibtex",
+              "list_references", "get_annotations", "list_annotations", "get_ai_results", "get_usage"}
 
 
 def build(snowlit: Snowlit):

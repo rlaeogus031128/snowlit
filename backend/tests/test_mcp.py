@@ -111,3 +111,31 @@ def test_identifier_operations_cannot_retarget_or_overwrite(snowlit):
     assert out["duplicate"] and f"`{p['id']}`" in out["card"]
     after = L.get(p["id"])
     assert after["bib"] == before["bib"] and after["arxiv_id"] == "2304.02643" and len(L.papers()) == 1
+
+
+def test_reader_tags_notes_and_highlights(snowlit):
+    f, server = snowlit
+    L = server.lib()
+    pid = L.create_paper({"title": "Segment Anything", "authors": ["Alexander Kirillov"]}, make_pdf())["id"]
+    other = L.create_paper({"title": "Attention Is All You Need"}, None)["id"]
+    L.write_note(pid, "Promptable masks; try on polyps.")
+    async def setup():
+        await f.c.patch(f"/api/papers/{pid}", json={"tags": ["segmentation", "to-read"]})
+        await f.c.patch(f"/api/papers/{other}", json={"tags": ["to-read"]})
+        await f.c.put(f"/api/papers/{pid}/annotations", json={"items": [
+            {"id": "m_1", "text": "zero-shot transfer", "page": 2, "color": "blue", "note": "vs MedSAM", "mine": True}]})
+    run(setup())
+    assert run(M.list_tags(f)) == [{"name": "to-read", "count": 2}, {"name": "segmentation", "count": 1}]
+    rows = run(M.search_papers(f, tag="segmentation"))
+    assert [r["id"] for r in rows["papers"]] == [pid] and rows["papers"][0]["tags"] == ["segmentation", "to-read"]
+    a = run(M.get_annotations(f, pid))
+    assert a["notes"] == "Promptable masks; try on polyps." and a["tags"] == ["segmentation", "to-read"]
+    assert a["highlights"] == [{"page": 2, "color": "blue", "text": "zero-shot transfer", "note": "vs MedSAM"}]
+    assert "“zero-shot transfer”\n  - vs MedSAM" in run(M.get_annotations(f, pid, as_markdown=True))
+    lib = run(M.list_annotations(f, tag="to-read"))
+    assert [p["paper_id"] for p in lib["papers"]] == [pid]  # the other paper has a tag but nothing written
+    card = run(M.paper_card(f, pid))
+    assert "## Reader's notes" in card and "Tags: #segmentation, #to-read" in card
+    assert '- p. 2 (blue): "zero-shot transfer" — note: vs MedSAM' in card
+    plain = run(M.paper_card(f, other))
+    assert "Tags: #to-read" in plain and "Reader's highlights" not in plain

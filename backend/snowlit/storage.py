@@ -8,6 +8,7 @@ editing different papers never touch the same file):
       papers/<paper_id>/meta.json        bibliographic record + verbatim BibTeX
       papers/<paper_id>/paper.pdf
       papers/<paper_id>/annotations.json user highlights & notes
+      papers/<paper_id>/notes.md          the reader's own Markdown notes on the paper
       papers/<paper_id>/ai/<name>.json    cached AI outputs (summaries, chats, ...)
       papers/<paper_id>/text.json         extracted text (derived, rebuildable)
 """
@@ -38,6 +39,25 @@ BIB_CORE = ("raw", "status", "source_url", "is_preprint", "key", "record", "gene
 BIB_IDENTIFIERS = ("arxiv_id", "doi")
 RESERVED_BLOBS = {"bib", "identity", "meta", "trashed"}
 TRASH_DAYS = 30  # deleted papers stay restorable this long (the folder syncs: a delete reaches every device)
+NOTES_FILE = "notes.md"  # the reader's own notes: never derived, so a new PDF or a cache clear keeps them
+NOTE_MAX = 1_000_000  # characters; a note is typed by hand, this only stops a runaway client
+TAG_MAX, TAGS_MAX = 60, 50  # characters in one tag, tags on one paper
+
+
+def clean_tags(tags: Any) -> list[str]:
+    """Tags as typed, trimmed and with inner runs of spaces folded; empty ones and repeats (ignoring case) dropped,
+    first spelling kept, in the order given."""
+    if not isinstance(tags, list):
+        raise ValueError(tr("library.badTags"))
+    out, seen = [], set()
+    for tag in tags:
+        if not isinstance(tag, str):
+            raise ValueError(tr("library.badTags"))
+        tag = " ".join(tag.split())[:TAG_MAX].strip()
+        if tag and tag.casefold() not in seen:
+            seen.add(tag.casefold())
+            out.append(tag)
+    return out[:TAGS_MAX]
 
 
 def _rmtree(path: Path) -> None:
@@ -601,6 +621,30 @@ class Library:
             self.check_writable(self.pdir(pid))
             p = self.derived_path(pid, name)
             atomic_write_bytes(p, data)
+
+    # ---------------- the reader's own notes (plain Markdown, readable and editable outside Snowlit) ----------------
+    def read_note(self, pid: str) -> dict:
+        """{"text", "updated_at"}; a paper without notes has empty text and updated_at 0."""
+        p = self.pdir(pid) / NOTES_FILE
+        try:
+            return {"text": p.read_text(encoding="utf-8"), "updated_at": round(p.stat().st_mtime, 3)}
+        except FileNotFoundError:
+            if not self.pdir(pid).is_dir():
+                raise KeyError(pid) from None
+            return {"text": "", "updated_at": 0}
+
+    def write_note(self, pid: str, text: str) -> dict:
+        """Save the notes; empty (or only blank) notes remove the file, so papers without notes have none."""
+        if not isinstance(text, str) or len(text) > NOTE_MAX:
+            raise ValueError(tr("library.noteTooLong", max=NOTE_MAX))
+        with self.locked(pid):
+            d = self.pdir(pid)
+            self.check_writable(d)
+            if text.strip():
+                atomic_write_bytes(d / NOTES_FILE, text.replace("\r\n", "\n").encode("utf-8"))
+            else:
+                (d / NOTES_FILE).unlink(missing_ok=True)
+        return self.read_note(pid)
 
     def derived_path(self, pid: str, name: str) -> Path:
         if name not in self.DERIVED_FILES:
