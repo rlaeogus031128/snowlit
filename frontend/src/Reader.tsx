@@ -230,6 +230,7 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
     const s = sync.current = syncViews(pdf.current, pdfTr.current);
     return () => { s.stop(); sync.current = null; };
   }, [split, hasPdf]);
+  const sourceText = useCallback((n: number) => pdf.current ? pdf.current.pageText(n) : Promise.reject(new Error("closed")), []);
   const jump: PdfHandle["scrollToPage"] = (...to) => { if (pdf.current) { sync.current?.lead(pdf.current); pdf.current.scrollToPage(...to); } };
   const chatEnd = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement | null>(null);
@@ -638,7 +639,7 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
                       showOutline={showOutline} onCloseOutline={() => setShowOutline(false)} transMode={split ? "off" : transMode} /></div>
                   {split && <div className="pdf-pane" role="group" aria-label={t("reader.trTool")}>
                     {/* its file is loaded again as pages get translated: the original then leads, so the place is kept */}
-                    <PdfView ref={pdfTr} {...both} url={trFile || api.pdfUrl(id)} captureMode={false} onPage={noop} initialPage={page}
+                    <PdfView ref={pdfTr} {...both} url={trFile || api.pdfUrl(id)} captureMode={false} sourceText={sourceText} onPage={noop} initialPage={page}
                       onNumPages={() => { if (pdf.current) sync.current?.lead(pdf.current); }}
                       onSelect={(s) => { setSel(s && { ...s, translated: true }); if (s) closeMark(); }} transMode="overlay" /></div>}
                 </div>;

@@ -373,7 +373,8 @@ counterparts): no bundled web fonts (principle 1), and Korean and English set to
     lightest mark, a dotted underline (hideable); clicking it, or explaining the same passage again, shows the
     saved answer instead of asking the AI, and the card's "explain again" replaces it.
   - *Translation view* (toolbar "번역" menu): original, side by side (the original on the left, the translated PDF
-    on the right, scrolling together; highlights and comments go on the original), translation in place (a translated PDF built by the
+    on the right, scrolling together; highlights and comments are made on
+    the original and show on the translated sentences too), translation in place (a translated PDF built by the
     server from cached paragraph translations, text set into the page so selection, search and links keep
     working) or hovered paragraph only. Fonts follow the translation's script.
   - *Term choice* (Settings): English in parentheses once, or key terms kept in English; plus a glossary.

@@ -254,6 +254,8 @@ extra `snowlit[mcp]`.
 
 - `api.ts`: fetch wrapper (server URL + token in localStorage), `stream()` NDJSON reader.
 - `Library.tsx`: folder tree (drag papers/folders), import box, upload/drop, search, `.bib` export.
+- `markRanges.ts`: where highlights and comments fall on a page. On a translated page they are shown on the sentences
+  that translate them: paragraphs are known, sentences are paired by length and shared terms (code, no AI).
 - `syncViews.ts`: keeps two PDF views at the same place (side-by-side translation): the one last touched leads.
 - `Reader.tsx`: PDF + side panel (요약 (summary) / 질문 (Q&A) / 하이라이트 (highlights) / 번역 (translation) / 서지·폴더 (bibliography/folder)), selection popover,
   region capture, streaming cards.

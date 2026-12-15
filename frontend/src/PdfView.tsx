@@ -3,6 +3,7 @@ import { Document, Outline, Page, pdfjs } from "react-pdf";
 import "react-pdf/dist/Page/TextLayer.css";
 import "react-pdf/dist/Page/AnnotationLayer.css";
 import { isComment } from "./marks";
+import { computeRanges, squash, type Range } from "./markRanges";
 import type { Answered, EqRegion, Highlight, PageBlocks } from "./api";
 import Markdown from "./Markdown";
 import { t } from "./i18n";
@@ -24,6 +25,8 @@ function pdfLoadMessage(error: Error & { status?: number }) {
 export type PdfHandle = {
   scrollToPage: (n: number, text?: string, y?: number, id?: string) => void;
   /** the scrolling box, what is at its top, and a jump there: how two views are kept together (syncViews.ts) */
+  /** the page's letters and digits: what a selection's `pos` counts */
+  pageText: (n: number) => Promise<string>;
   box: () => HTMLDivElement | null; place: () => Place | null; follow: (p: Place) => void;
 };
 /** What is at the top of the view: a page and how far into it (a fraction of its height), and the sideways scroll.
@@ -55,62 +58,17 @@ export type Selection = { text: string; page: number; rect: DOMRect; pos?: numbe
 /** frac = [x, y, w, h] as fractions of the page: a stable key for the same region at any zoom. */
 export type Capture = { image: string; page: number; rect: DOMRect; frac: number[]; label?: string };
 
-// Compatibility forms and accents folded: a ligature "ﬁ" matches "fi", a math letter "𝑥" an "x", "é" an "e"
-const squash = (s: string) => s.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]/g, "");
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
 
-type Range = { a: number; b: number; h: Highlight };
-
-/** The occurrence of `key` nearest to `near`. */
-function nearest(s: string, key: string, near: number) {
-  let best = -1;
-  for (let i = s.indexOf(key); i >= 0; i = s.indexOf(key, i + 1)) {
-    if (best < 0 || Math.abs(i - near) < Math.abs(best - near)) best = i;
-    if (i >= near) break;
-  }
-  return best;
-}
-
-/** Map highlight sentences onto pdf.js text items (character ranges per item). */
-function computeRanges(items: string[], hls: Highlight[]): Map<number, Range[]> {
-  const starts: number[] = [];
-  let S = "";
-  items.forEach((s) => { starts.push(S.length); S += s + " "; });
-  const sq: string[] = [];
-  const idx: number[] = [], ends: number[] = [];  // where each letter's character starts and ends in S
-  for (let i = 0; i < S.length;) {  // by code point ("𝑥" is two UTF-16 units); "ﬁ" gives two letters at one place
-    const ch = String.fromCodePoint(S.codePointAt(i)!);
-    for (const c of squash(ch)) { sq.push(c); idx.push(i); ends.push(i + ch.length); }
-    i += ch.length;
-  }
-  const sqs = sq.join("");
-  const out = new Map<number, Range[]>();
-  for (const h of hls) {
-    const key = squash(h.text);
-    if (!key) continue;
-    let pos = h.pos == null ? sqs.indexOf(key) : nearest(sqs, key, h.pos);
-    // a word or two is marked only right where it was selected: elsewhere it is another occurrence
-    if (key.length < 8 && (h.pos == null || Math.abs(pos - h.pos) > 3)) continue;
-    let len = key.length;
-    if (pos < 0 && key.length > 60) { pos = sqs.indexOf(key.slice(0, 60)); len = Math.min(key.length, sqs.length - pos); }
-    if (pos < 0) continue;
-    const a = idx[pos], b = ends[Math.min(pos + len - 1, idx.length - 1)];
-    items.forEach((s, i) => {
-      const st = starts[i], en = st + s.length;
-      if (en <= a || st >= b || !s) return;
-      const r = { a: Math.max(a, st) - st, b: Math.min(b, en) - st, h };
-      out.set(i, [...(out.get(i) || []), r]);
-    });
-  }
-  return out;
-}
-
-/** The class and ids of a run of text under these marks. Your highlight's colour wins over the AI's, a comment adds
+/** The class and ids of a run of text under these marks. Your highlight's colour wins over the AI's (but a word's, shown on
+ * the whole sentence that translates it, gives way to a highlight of the sentence), a comment adds
  * its underline to either, and a translated or explained passage shows where there is none of these. */
-function markOf(hs: Highlight[]) {
+function markOf(rs: Range[]) {
+  const hs = rs.map((r) => r.h), exact = new Set(rs.filter((r) => !r.loose).map((r) => r.h));
   const kept = hs.filter((h) => h.category !== "tr" && h.category !== "ex");
   if (!kept.length) { const h = hs.find((x) => x.category === "tr") || hs[0]; return { cls: "hl hl-" + h.category, ids: h.id }; }
-  const fill = [...kept].reverse().find((h) => h.mine && !isComment(h)) || kept.find((h) => !h.mine);
+  const pick = (xs: Highlight[]) => [...xs].reverse().find((h) => h.mine && !isComment(h)) || xs.find((h) => !h.mine);
+  const fill = pick(kept.filter((h) => exact.has(h))) || pick(kept);
   return { cls: "hl hl-edit" + (fill ? " hl-" + (fill.mine ? fill.color || "yellow" : fill.category) : "") + (kept.some(isComment) ? " hl-note" : ""),
     ids: kept.map((h) => h.id).join(" ") };
 }
@@ -126,7 +84,7 @@ function renderItem(str: string, ranges: Range[] | undefined, font: string) {
   for (let i = 0; i + 1 < cuts.length; i++) {
     const a = cuts[i], b = cuts[i + 1], on = ranges.filter((r) => r.a <= a && r.b >= b), text = esc(str.slice(a, b));
     if (!on.length) { out += text; continue; }
-    const { cls, ids } = markOf(on.map((r) => r.h));
+    const { cls, ids } = markOf(on);
     out += `<mark class="${esc(cls)}" data-hl="${esc(ids)}">${text}</mark>`;
   }
   return open + out + "</data>";
@@ -184,7 +142,7 @@ function blockUnder(b: PageBlocks, el: HTMLElement, e: React.PointerEvent): [num
   return [-1, -1];
 }
 
-const PdfPage = memo(function PdfPage({ n, width, visible, highlights, aspect, onAspect, equations, onEquation, blocks, hoverBlock, onParaMove, busy, onRetry, failedWhy }: {
+const PdfPage = memo(function PdfPage({ n, width, visible, highlights, aspect, onAspect, equations, onEquation, blocks, hoverBlock, onParaMove, busy, onRetry, failedWhy, tr, source }: {
   n: number; width: number; visible: boolean; highlights: Highlight[]; aspect: number; onAspect: (n: number, a: number) => void;
   equations?: EqRegion[]; onEquation?: (n: number, eq: EqRegion, button: DOMRect) => void;
   /** paragraph translation mode: this page's paragraphs (null while loading), the hovered one, and the hover callback */
@@ -193,10 +151,12 @@ const PdfPage = memo(function PdfPage({ n, width, visible, highlights, aspect, o
   busy?: boolean;
   /** its translation failed (why): the badge offers to try again */
   onRetry?: (n: number) => void; failedWhy?: string;
+  /** the translation set in this page, and the original's text: marks are shown on the sentences that translate them */
+  tr?: PageBlocks | null; source?: string;
 }) {
   const [items, setItems] = useState<string[]>([]);
   const [hoverEq, setHoverEq] = useState(-1);
-  const ranges = useMemo(() => computeRanges(items, highlights), [items, highlights]);
+  const ranges = useMemo(() => computeRanges(items, highlights, tr, source), [items, highlights, tr, source]);
   const renderer = useCallback(({ str, itemIndex, fontName }: { str: string; itemIndex: number; fontName?: string }) =>
     renderItem(str, ranges.get(itemIndex), fontName || ""), [ranges]);
   const box = useRef<HTMLDivElement>(null);
@@ -283,13 +243,15 @@ const PdfView = forwardRef<PdfHandle, {
   onPageTranslated?: (n: number) => void;
   /** the page's paragraph boxes (and translation if cached): no AI */
   getBlocks?: (n: number) => Promise<PageBlocks>;
+  /** the original's text (PdfHandle.pageText), where the original is open beside this view */
+  sourceText?: (n: number) => Promise<string>;
   /** translate the page's paragraphs (an AI call, only when the reader points at an untranslated paragraph) */
   translateBlocks?: (n: number, force?: boolean) => Promise<PageBlocks>;
   /** a click on an underlined (translated) passage: the note's id */
   onNote?: (id: string, rect: DOMRect) => void;
   /** a click on highlighted or commented text: the marks on it */
   onMark?: (ids: string[], rect: DOMRect) => void;
-}>(function PdfView({ url, zoom, highlights, captureMode, onPage, onNumPages, onSelect, onCapture, onCaptureEnd, onLink, onCite, previewText, showOutline, onCloseOutline, initialPage, equations, onEquation, onZoom, snug, transMode = "off", getBlocks, translateBlocks, paraWho, onNote, onMark, onPageTranslated }, ref) {
+}>(function PdfView({ url, zoom, highlights, captureMode, onPage, onNumPages, onSelect, onCapture, onCaptureEnd, onLink, onCite, previewText, showOutline, onCloseOutline, initialPage, equations, onEquation, onZoom, snug, transMode = "off", getBlocks, translateBlocks, paraWho, onNote, onMark, onPageTranslated, sourceText }, ref) {
   const paraMode = transMode === "hover", overlayMode = transMode === "overlay";
   const [hasOutline, setHasOutline] = useState<boolean | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -495,6 +457,10 @@ const PdfView = forwardRef<PdfHandle, {
   }, [num, width]);
 
   useImperativeHandle(ref, () => ({
+    async pageText(n: number) {
+      const tc = await (await pdfDoc.current.getPage(n)).getTextContent();
+      return squash(tc.items.map((it: any) => it.str ?? "").join(""));
+    },
     box: () => box.current,
     place: () => box.current && placeOf(box.current),
     follow(p: Place) { anchor.current = null; moveTo(box.current!, p); },
@@ -598,12 +564,12 @@ const PdfView = forwardRef<PdfHandle, {
     crop.getContext("2d")!.drawImage(c, 0, sy, c.width, h, 0, 0, c.width, h);
     setPreview({ x, y, img: crop.toDataURL("image/png") });
   };
-  // Pointing at a highlight or a comment outlines all of it (a mark per line), so it reads as one thing to click.
+  // Pointing at a highlight or a comment outlines all of it (a mark per line, and in the view beside this one), so it reads as one thing to click.
   const outlineMark = (e: React.PointerEvent, on: boolean) => {
     const m = (e.target as HTMLElement).closest<HTMLElement>("mark.hl-edit");
     if (!m) return;
     const ids = m.dataset.hl!.split(" ");
-    m.closest(".pdf-page")?.querySelectorAll<HTMLElement>("mark.hl-edit").forEach((x) => {
+    (m.closest(".pdf-panes") ?? m.closest(".pdf-page"))?.querySelectorAll<HTMLElement>("mark.hl-edit").forEach((x) => {
       if (x.dataset.hl!.split(" ").some((i) => ids.includes(i))) x.classList.toggle("hot", on);
     });
   };
@@ -759,6 +725,17 @@ const PdfView = forwardRef<PdfHandle, {
     for (const h of highlights) m.set(h.page, [...(m.get(h.page) || []), h]);
     return m;
   }, [highlights]);
+  // A page's marks on its translation need the original's text once (repeated words are told apart by their place).
+  const [sources, setSources] = useState<Record<number, string>>({});
+  const asked = useRef(new Set<number>());
+  useEffect(() => {
+    if (!overlayMode || !sourceText) return;
+    for (const n of visible) {
+      if (asked.current.has(n) || !hlByPage.has(n)) continue;
+      asked.current.add(n);
+      sourceText(n).then((s) => setSources((o) => ({ ...o, [n]: s }))).catch(() => asked.current.delete(n));
+    }
+  }, [overlayMode, visible, hlByPage, sourceText, loads]);
   const onAspect = useCallback((k: number, a: number) => setAspects((o) => (o[k] === a ? o : { ...o, [k]: a })), []);
   const eqRef = useRef(openEquation);
   eqRef.current = openEquation;
@@ -820,6 +797,7 @@ const PdfView = forwardRef<PdfHandle, {
             onEquation={onEquation ? onEq : undefined}
             blocks={paraMode ? paraData[n] : undefined} hoverBlock={para?.n === n ? para.i : undefined}
             onParaMove={paraMode ? onParaMove : undefined}
+            tr={overlayMode && hlByPage.has(n) ? paraData[n] : undefined} source={sources[n]}
             busy={overlayMode && trState[n] === "busy"}
             onRetry={overlayMode && trState[n] === "failed" ? retryPage : undefined}
             failedWhy={overlayMode && trState[n] === "failed" ? trWhy.current[n] : undefined} />
