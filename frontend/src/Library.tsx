@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { api, BatchAction, Folder, KeyRenamed, Paper, PaperSummary, TagCount } from "./api";
+import { inDesktopApp } from "./desktop";
 import { ask, confirmBox, notify, pick, PickOption } from "./dialogs";
 import { go } from "./main";
 import { BibBadge } from "./BibPanel";
@@ -465,7 +466,7 @@ export default function Library({ onSettings }: { onSettings: (section?: string)
           {papers.map((p) => (<Fragment key={p.id}>
             <div className={"prow" + (inTrash ? " trashed" : "") + (picked.has(p.id) ? " picked" : "")} draggable={!inTrash}
               onDragStart={(e) => e.dataTransfer.setData("snowlit/paper", picked.has(p.id) ? pickedIds().join(",") : p.id)}
-              onDoubleClick={(e) => !inTrash && !(e.target as HTMLElement).closest(".pcheck") && go(`/paper/${p.id}`)}>
+              onDoubleClick={(e) => !inTrash && !e.metaKey && !e.ctrlKey && !(e.target as HTMLElement).closest(".pcheck") && go(`/paper/${p.id}`)}>
               <label className="pcheck" onMouseDown={(e) => e.shiftKey && e.preventDefault() /* no text selection */}
                 onClick={(e) => e.stopPropagation()}>
                 <input type="checkbox" checked={picked.has(p.id)}
@@ -474,8 +475,14 @@ export default function Library({ onSettings }: { onSettings: (section?: string)
               </label>
               <div className="pmain" onMouseDown={(e) => (e.shiftKey || e.metaKey || e.ctrlKey) && e.preventDefault()}
                 onClick={(e) => {
-                  // Cmd/Ctrl+click checks a row, Shift+click a range; a plain click opens the paper (in the trash, checks it)
-                  if ((e.target as HTMLElement).closest("a")) e.preventDefault();  // the title link: handled here
+                  // Cmd/Ctrl+click opens the paper in a new tab (the desktop app has no tabs: checks the row), Shift+click
+                  // checks a range; a plain click opens the paper here (in the trash, checks it)
+                  const link = (e.target as HTMLElement).closest("a");
+                  if ((e.metaKey || e.ctrlKey) && !inTrash && !inDesktopApp) {
+                    if (!link) window.open(`#/paper/${p.id}`, "_blank", "noopener");  // on the title, the browser does it
+                    return;
+                  }
+                  if (link) e.preventDefault();  // the title link: handled here
                   if (e.shiftKey || e.metaKey || e.ctrlKey || inTrash) togglePick(p, e.shiftKey);
                   else go(`/paper/${p.id}`);
                 }}>
