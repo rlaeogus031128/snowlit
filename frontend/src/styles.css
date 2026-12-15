@@ -582,3 +582,19 @@ button.badge.review-badge::before { content: ""; position: absolute; inset: 5px 
   .set-row .seg > * + * { border-left: 0; border-top: 1px solid var(--line); }
 }
 .list-head .sort { flex: none; width: auto; }
+
+/* tags and the reader's notes */
+.badge.tag-b { background: var(--acc2); color: var(--acc); border-color: transparent; display: inline-flex; align-items: center; gap: 2px; }
+button.badge.tag-b { font: inherit; font-size: var(--fs-caption); cursor: pointer; }
+button.badge.tag-b:hover { color: var(--ink); }
+.tag-editor { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tag-editor .badge.tag-b button.icon { padding: 0 0 0 2px; color: inherit; }
+.tag-editor input { flex: 1; min-width: 120px; font-size: var(--fs-ui-sm); padding: 4px 8px; }
+.tag-list { max-height: 30vh; overflow: auto; }
+.tag-list > .hint { padding: 0 10px; }
+.tag-list .folder { padding: 4px 10px; }
+.note-editor .note-text { width: 100%; min-height: 45vh; resize: vertical; font: inherit; font-size: var(--fs-ui-sm); line-height: 1.55;
+  padding: 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg); color: var(--ink); box-sizing: border-box; }
+.note-editor .note-preview { min-height: 45vh; padding: 4px 2px; }
+.note-editor .row.between { margin-top: 8px; }
+.note-editor .note-state { font-size: var(--fs-meta); }

@@ -82,7 +82,10 @@ export type PageBlocks = Answered & { page: number; blocks: ParaBlock[]; items?:
 export type TranslationStatus = { total: number; done: number[]; file: string | null };
 /** A display equation found from the PDF's fonts: rect = [x, y, w, h] as page fractions. */
 export type EqRegion = { rect: number[]; number: string | null; text: string };
-export type Highlight = { id: string; text: string; category: string; page: number; color?: string; note?: string; mine?: boolean };
+export type Highlight = { id: string; text: string; category: string; page: number; color?: string; note?: string; mine?: boolean;
+  at?: number /* when the reader made it (seconds) */ };
+export type Note = { text: string; updated_at: number };
+export type TagCount = { name: string; count: number };
 export type ChatMsg = Answered & { role: "user" | "assistant"; content: string; routed?: string | null; has_image?: boolean };
 export type Chat = { id: string; title: string; messages: ChatMsg[] };
 
@@ -236,7 +239,7 @@ async function stream<T>(path: string, body: unknown, h: StreamHandlers = {}): P
   throw new Error(t("api.streamCut"));
 }
 
-export type BatchAction = "trash" | "restore" | "purge" | "add_folder" | "remove_folder";
+export type BatchAction = "trash" | "restore" | "purge" | "add_folder" | "remove_folder" | "add_tag" | "remove_tag";
 /** skipped: papers gone meanwhile (trashed or deleted elsewhere); failed: papers that could not be changed. */
 /** A restore that had to give a paper a new citation key (its old one is now another paper's). */
 export type KeyRenamed = { from: string; to: string };
@@ -273,9 +276,10 @@ export const api = {
   createFolder: (name: string, parent: string | null) => req<Folder>("POST", "/api/folders", { name, parent }),
   updateFolder: (id: string, patch: Partial<Folder>) => req<Folder>("PATCH", `/api/folders/${id}`, patch),
   deleteFolder: (id: string) => req("DELETE", `/api/folders/${id}`),
-  papers: (p: { folder?: string | null; q?: string; unfiled?: boolean }) => {
+  papers: (p: { folder?: string | null; q?: string; unfiled?: boolean; tag?: string }) => {
     const s = new URLSearchParams();
     if (p.folder) s.set("folder", p.folder);
+    if (p.tag) s.set("tag", p.tag);
     if (p.q) s.set("q", p.q);
     if (p.unfiled) s.set("unfiled", "true");
     return req<PaperSummary[]>("GET", "/api/papers?" + s.toString());
@@ -287,8 +291,8 @@ export const api = {
   restorePaper: (id: string) => req<PaperSummary & { key_renamed?: KeyRenamed }>("POST", `/api/trash/${id}/restore`),
   purgePaper: (id: string) => req("DELETE", `/api/trash/${id}`),
   /** One action on several papers; papers that fail are listed and don't stop the rest. */
-  batch: (action: BatchAction, ids: string[], folder?: string | null) =>
-    req<BatchResult>("POST", "/api/papers/batch", { action, ids, folder: folder ?? null }),
+  batch: (action: BatchAction, ids: string[], folder?: string | null, tag?: string) =>
+    req<BatchResult>("POST", "/api/papers/batch", { action, ids, folder: folder ?? null, tag: tag ?? null }),
   importQuery: (query: string, folder: string | null) => req<Paper & { duplicate?: boolean }>("POST", "/api/import", { query, folder }),
   upload: (file: File, folder: string | null) => {
     const fd = new FormData(); fd.append("file", file); if (folder) fd.append("folder", folder);
@@ -333,6 +337,11 @@ export const api = {
     req<T>("POST", `/api/papers/${id}/ai/${kind}${force ? "?force=true" : ""}`, body ?? {}),
   annotations: (id: string) => req<{ items: Highlight[] }>("GET", `/api/papers/${id}/annotations`),
   saveAnnotations: (id: string, items: Highlight[]) => req("PUT", `/api/papers/${id}/annotations`, { items }),
+  tags: () => req<TagCount[]>("GET", "/api/tags"),
+  note: (id: string) => req<Note>("GET", `/api/papers/${id}/note`),
+  saveNote: (id: string, text: string) => req<Note>("PUT", `/api/papers/${id}/note`, { text }),
+  /** the paper's tags, notes and the reader's highlights as one Markdown file */
+  notesExportUrl: (id: string) => withToken(`/api/papers/${id}/notes.md?download=true`),
   chats: (id: string) => req<Chat[]>("GET", `/api/papers/${id}/chats`),
   newChat: (id: string) => req<Chat>("POST", `/api/papers/${id}/chats`),
   deleteChat: (id: string, cid: string) => req("DELETE", `/api/papers/${id}/chats/${cid}`),

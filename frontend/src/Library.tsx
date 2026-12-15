@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { api, BatchAction, Folder, KeyRenamed, Paper, PaperSummary } from "./api";
+import { api, BatchAction, Folder, KeyRenamed, Paper, PaperSummary, TagCount } from "./api";
 import { ask, confirmBox, notify, pick, PickOption } from "./dialogs";
 import { go } from "./main";
 import { BibBadge } from "./BibPanel";
@@ -8,7 +8,8 @@ import MatchReview, { ReviewBadge } from "./MatchReview";
 import { copyText } from "./clipboard";
 import { Key, t } from "./i18n";
 import { isDark, setTheme } from "./theme";
-import { ChevronDown, ChevronRight, FileText, FolderPlus, Inbox, Library as LibraryIcon, Moon, Pencil, Plus, Settings as SettingsIcon, Sun, Trash2, Upload, X } from "lucide-react";
+import { tidyTag } from "./Tags";
+import { ChevronDown, ChevronRight, FileText, FolderPlus, Inbox, Library as LibraryIcon, Moon, Pencil, Plus, Settings as SettingsIcon, Sun, Tag, Tags, Trash2, Upload, X } from "lucide-react";
 
 /** A paper's match check or list of candidates, expanded under its library row (the same state and actions as in
  * the BibTeX panel). Loads the paper when opened; clicks stay inside, so the row's selection and focus don't move.
@@ -27,7 +28,7 @@ function RowReview({ id, onChanged, onClose }: { id: string; onChanged: () => vo
   </div>;
 }
 
-type Sel = { kind: "all" } | { kind: "unfiled" } | { kind: "trash" } | { kind: "folder"; id: string };
+type Sel = { kind: "all" } | { kind: "unfiled" } | { kind: "trash" } | { kind: "folder"; id: string } | { kind: "tag"; name: string };
 
 function FolderNode({ f, all, sel, setSel, depth, onDropPaper, reload }: {
   f: Folder; all: Folder[]; sel: Sel; setSel: (s: Sel) => void; depth: number;
@@ -106,6 +107,7 @@ function sortPapers(ps: PaperSummary[], by: SortBy): PaperSummary[] {
 
 export default function Library({ onSettings }: { onSettings: (section?: string) => void }) {
   const [folders, setFolders] = useState<Folder[]>([]);
+  const [tags, setTags] = useState<TagCount[]>([]);
   const [listed, setListed] = useState<PaperSummary[]>([]);  // as the server sent them
   const [sel, setSelRaw] = useState<Sel>(() => { try { return JSON.parse(sessionStorage.getItem("snowlit.sel") || "") } catch { return { kind: "all" } } });
   const setSel = (s: Sel) => { sessionStorage.setItem("snowlit.sel", JSON.stringify(s)); setSelRaw(s); };
@@ -143,7 +145,7 @@ export default function Library({ onSettings }: { onSettings: (section?: string)
   const [dark, setDark] = useState(isDark);
   const curFolder = sel.kind === "folder" ? sel.id : null;
 
-  const loadFolders = () => api.folders().then(setFolders);
+  const loadFolders = () => { api.tags().then(setTags).catch(() => {}); return api.folders().then(setFolders); };
   // A reload always lists the view on screen now (a delete's reload can run after the user switched to the
   // trash), and only the latest request may fill the list (an earlier one can answer last).
   const view = useRef({ sel, q, curFolder });
@@ -164,7 +166,8 @@ export default function Library({ onSettings }: { onSettings: (section?: string)
         return keep.length === u.length ? u : keep.length ? keep : null;
       });
     }).catch(() => {});
-    const req = v.sel.kind === "trash" ? api.trash() : api.papers({ folder: v.curFolder, q: v.q, unfiled: v.sel.kind === "unfiled" });
+    const req = v.sel.kind === "trash" ? api.trash()
+      : api.papers({ folder: v.curFolder, q: v.q, unfiled: v.sel.kind === "unfiled", tag: v.sel.kind === "tag" ? v.sel.name : undefined });
     return req.then((ps) => { if (n === loadSeq.current) setListed(ps); });
   };
   const reload = () => { loadFolders(); loadPapers(); };
@@ -240,11 +243,11 @@ export default function Library({ onSettings }: { onSettings: (section?: string)
     setBusy(""); reload();
   };
   /** One request for the checked papers. Papers that failed stay checked (if still listed), with the first reason shown. */
-  const runBatch = async (action: BatchAction, ids: string[], folder?: string | null) => {
+  const runBatch = async (action: BatchAction, ids: string[], folder?: string | null, tag?: string) => {
     setInfo("");
     refocus.current = !!document.activeElement?.closest(".selbar");
     try {
-      const r = await api.batch(action, ids, folder);
+      const r = await api.batch(action, ids, folder, tag);
       if (r.renamed?.length) setRekeyed((prev) => [...prev, ...r.renamed!]);
       if (r.failed.length) {
         setErr(t("lib.batchFailed", { count: r.failed.length, message: r.failed[0].message }));
@@ -295,6 +298,14 @@ export default function Library({ onSettings }: { onSettings: (section?: string)
     if (r && !r.failed.length) setPicked(new Set());
   };
   const restorePicked = async () => { await runBatch("restore", pickedIds()); };
+  const tagPicked = async () => {
+    const typed = tidyTag(await ask(t("lib.addTagPrompt", { count: picked.size })) || "");
+    if (!typed) return;
+    const tag = tags.find((x) => x.name.toLowerCase() === typed.toLowerCase())?.name || typed;  // the library's spelling
+    const r = await runBatch("add_tag", pickedIds(), null, tag);
+    if (r && !r.failed.length && !r.skipped.length) setInfo(t("lib.taggedCount", { count: r.ok.length, tag }));
+  };
+  const untagPicked = async () => { if (sel.kind === "tag") await runBatch("remove_tag", pickedIds(), null, sel.name); };
   const purgePicked = async () => {
     const ids = pickedIds();
     if (await confirmBox(t("lib.purgeManyConfirm", { count: ids.length }), { ok: t("lib.purge"), danger: true })) await runBatch("purge", ids);
@@ -341,7 +352,8 @@ export default function Library({ onSettings }: { onSettings: (section?: string)
   };
 
   const inTrash = sel.kind === "trash";
-  const title = sel.kind === "all" ? t("lib.all") : sel.kind === "unfiled" ? t("lib.unfiled") : inTrash ? t("lib.trash") : folderName(sel.id) || "";
+  const title = sel.kind === "all" ? t("lib.all") : sel.kind === "unfiled" ? t("lib.unfiled") : inTrash ? t("lib.trash")
+    : sel.kind === "tag" ? "#" + sel.name : folderName(sel.id) || "";
   const firstRun = sel.kind === "all" && !q && !papers.length;
   const allPicked = papers.length > 0 && papers.every((p) => picked.has(p.id));
   const counts = {
@@ -364,6 +376,14 @@ export default function Library({ onSettings }: { onSettings: (section?: string)
           onDrop={async (e) => { const fid = e.dataTransfer.getData("snowlit/folder"); if (fid && e.target === e.currentTarget) { await api.updateFolder(fid, { parent: null }); loadFolders(); } }}>
           {roots.map((f) => <FolderNode key={f.id} f={f} all={folders} sel={sel} setSel={setSel} depth={0} onDropPaper={dropPaper} reload={reload} />)}
           {!roots.length && <p className="hint">{t("lib.emptyTree")}</p>}
+        </div>
+        <div className="side-h">{t("tags.heading")}</div>
+        <div className="tag-list">
+          {tags.map((x) => (
+            <div key={x.name} className={"folder" + (sel.kind === "tag" && sel.name.toLowerCase() === x.name.toLowerCase() ? " active" : "")}
+              onClick={() => setSel({ kind: "tag", name: x.name })}><Tag size={14} /><span className="fname">{x.name}</span><small className="fcount">{x.count}</small></div>
+          ))}
+          {!tags.length && <p className="hint">{t("lib.noTags")}</p>}
         </div>
         <div className="side-foot">
           <span className={"dot " + conn} /> <span className="grow">{t(conn === "ok" ? "lib.connOk" : conn === "down" ? "lib.connDown" : "lib.connChecking")}</span>
@@ -401,6 +421,8 @@ export default function Library({ onSettings }: { onSettings: (section?: string)
                 <button className="ghost danger" onClick={purgePicked}>{t("lib.purge")}</button>
               </> : <>
                 <button className="ghost" onClick={addPickedToFolder}><FolderPlus size={14} aria-hidden />{t("lib.addToFolder")}</button>
+                <button className="ghost" onClick={tagPicked}><Tags size={14} aria-hidden />{t("lib.addTag")}</button>
+                {sel.kind === "tag" && <button className="ghost" onClick={untagPicked}>{t("lib.removeTag", { tag: sel.name })}</button>}
                 {curFolder && <button className="ghost" title={t("lib.removeFromFolderTitle")} onClick={removePickedFromFolder}>{t("lib.removeFromFolder")}</button>}
                 <a className="btn ghost" href={api.exportUrl(null, pickedIds())} download onClick={exportPicked}>{t("lib.exportBib")}</a>
                 <button className="ghost" onClick={copyPickedBib}>{t("common.copyBibtex")}</button>
@@ -474,6 +496,8 @@ export default function Library({ onSettings }: { onSettings: (section?: string)
                   {p.bib_key && <code className="key">{p.bib_key}</code>}
                   {!p.has_pdf && <span className="badge muted">{t("lib.noPdf")}</span>}
                   {sel.kind === "all" && p.folders.map((f) => folderName(f) && <span key={f} className="badge folder-b">{folderName(f)}</span>)}
+                  {!inTrash && (p.tags || []).map((tag) => <button key={tag} type="button" className="badge tag-b" title={t("lib.showTag", { tag })}
+                    onClick={(e) => { e.stopPropagation(); setSel({ kind: "tag", name: tag }); }}>#{tag}</button>)}
                 </div>
                 {reviewOpen.has(p.id) && !inTrash && <RowReview id={p.id} onChanged={loadPapers} onClose={() => closeReview(p.id)} />}
               </div>

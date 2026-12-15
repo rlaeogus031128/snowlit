@@ -12,16 +12,17 @@ import { t, tn, type Key } from "./i18n";
 import { confirmBox } from "./dialogs";
 import { typeLabel } from "./AISettings";
 import { decisionLabel, decisionUse } from "./decisions";
+import TagEditor from "./Tags";
 import { isDark, setTheme } from "./theme";
 import type { EqRegion, RefEntry } from "./api";
-import { BookMarked, Copy, Crop, Highlighter, Languages, Library as LibraryIcon, ListTree, Lightbulb, MessageSquare, Minus, Moon, Plus,
-  ChevronDown, GripVertical, RotateCw, Send, Settings as SettingsIcon, Sparkles, Square, Sun, Trash2, X } from "lucide-react";
+import { BookMarked, Copy, Crop, Download, Highlighter, Languages, Library as LibraryIcon, ListTree, Lightbulb, MessageSquare, Minus, Moon,
+  NotebookPen, Plus, ChevronDown, GripVertical, RotateCw, Send, Settings as SettingsIcon, Sparkles, Square, Sun, Trash2, X } from "lucide-react";
 import type { CiteClick, LinkTarget } from "./PdfView";
 
-type Tab = "ai" | "highlights" | "translate" | "bib";
+type Tab = "ai" | "highlights" | "notes" | "translate" | "bib";
 const CAT_LABEL: Record<string, Key> = { contribution: "reader.cat.contribution", method: "reader.cat.method", result: "reader.cat.result", limitation: "reader.cat.limitation" };
 const TABS: [Tab, Key, typeof Sparkles][] = [["ai", "reader.tab.summary", Sparkles], ["highlights", "reader.tab.highlights", Highlighter],
-  ["translate", "reader.tab.translate", Languages], ["bib", "reader.tab.bib", BookMarked]];
+  ["notes", "reader.tab.notes", NotebookPen], ["translate", "reader.tab.translate", Languages], ["bib", "reader.tab.bib", BookMarked]];
 const COLORS = ["yellow", "green", "blue", "pink"];
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const TR_MODES: ["off" | "overlay" | "hover", Key, Key][] = [["off", "reader.trOff", "reader.trOffHint"],
@@ -147,6 +148,42 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
   const [aiHl, setAiHl] = useState<Highlight[]>([]);
   const [hlBy, setHlBy] = useState<Answered | undefined>();
   const [myHl, setMyHl] = useState<Highlight[]>([]);
+  // The reader's own notes on the paper (notes.md in its folder), saved a moment after typing stops.
+  const [myNote, setMyNote] = useState("");
+  const [noteState, setNoteState] = useState<"" | "editing" | "saving" | "saved" | "failed">("");
+  const [notePreview, setNotePreview] = useState(false);
+  const [knownTags, setKnownTags] = useState<string[]>([]);
+  const noteTimer = useRef<number | undefined>(undefined);
+  const notePending = useRef<{ id: string; text: string } | null>(null);
+  const flushNote = () => {
+    window.clearTimeout(noteTimer.current);
+    const p = notePending.current;
+    if (!p) return;
+    notePending.current = null;
+    setNoteState("saving");
+    api.saveNote(p.id, p.text)
+      .then(() => { if (!notePending.current) setNoteState("saved"); })
+      .catch((e) => { setNoteState("failed"); setErr(e.message || String(e)); });
+  };
+  const editNote = (text: string) => {
+    setMyNote(text); setNoteState("editing");
+    notePending.current = { id, text };
+    window.clearTimeout(noteTimer.current);
+    noteTimer.current = window.setTimeout(flushNote, 700);
+  };
+  useEffect(() => () => flushNote(), [id]);  // leaving the paper (or the reader) saves what was typed
+  useEffect(() => {
+    const save = () => flushNote();
+    addEventListener("pagehide", save);
+    return () => removeEventListener("pagehide", save);
+  }, []);
+  const setTags = async (tags: string[]) => {
+    setPaper((p) => p && { ...p, tags });
+    try {
+      setPaper(await api.patchPaper(id, { tags }));
+      api.tags().then((ts) => setKnownTags(ts.map((x) => x.name))).catch(() => {});
+    } catch (e: any) { setErr(e.message || String(e)); api.paper(id).then(setPaper).catch(() => {}); }
+  };
   const [showAiHl, setShowAiHl] = useState(true);
   const [chats, setChats] = useState<Chat[]>([]);
   const [chatId, setChatId] = useState<string | null>(null);
@@ -192,6 +229,9 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
     blocksCache.current.clear(); fullRun.current = false; fullAbort.current?.abort(); setFull(null);
     api.translationStatus(id).then(setFull).catch(() => {});
     api.annotations(id).then((a) => setMyHl(a.items || []));
+    setMyNote(""); setNoteState(""); notePending.current = null;
+    api.note(id).then((n) => { if (!notePending.current) setMyNote(n.text); }).catch(() => {});
+    api.tags().then((ts) => setKnownTags(ts.map((x) => x.name))).catch(() => {});
     setEqs({});
     let alive = true;
     api.equations(id).then((r) => alive && setEqs(r.pages || {})).catch(() => {});
@@ -420,7 +460,8 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
   };
   const askSel = (s: Selection) => { setQuote({ text: s.text, page: s.page }); setTab("ai"); setPanelOpen(true); setSel(null); setTimeout(() => composer.current?.focus(), 0); };
   const highlightSel = (s: Selection, color: string) => {
-    saveMine([...myHl, { id: "m_" + Math.random().toString(36).slice(2, 10), text: s.text, page: s.page, category: "mine", color, mine: true }]);
+    saveMine([...myHl, { id: "m_" + Math.random().toString(36).slice(2, 10), text: s.text, page: s.page, category: "mine", color, mine: true,
+      at: Math.round(Date.now() / 1000) }]);
     window.getSelection()?.removeAllRanges(); setSel(null);
   };
 
@@ -677,6 +718,30 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
                         <button className="icon" title={t("reader.explDelete")} aria-label={t("reader.explDelete")} onClick={() => deleteExpl(e.id)}><Trash2 size={14} /></button></div>
                     </div>
                   ))}
+                </section>
+              </>}
+
+              {tab === "notes" && <>
+                <section className="aiblock">
+                  <h3>{t("tags.heading")}</h3>
+                  <TagEditor tags={paper.tags || []} known={knownTags} onChange={setTags} />
+                </section>
+                <section className="aiblock note-editor">
+                  <div className="sec-h"><h3>{t("notes.heading")}</h3>
+                    <div className="seg">
+                      <button className={notePreview ? "" : "on"} onClick={() => setNotePreview(false)}>{t("notes.edit")}</button>
+                      <button className={notePreview ? "on" : ""} onClick={() => { flushNote(); setNotePreview(true); }}>{t("notes.preview")}</button>
+                    </div></div>
+                  {notePreview
+                    ? (myNote.trim() ? <div className="note-preview"><Markdown text={myNote} onPage={toPage} /></div> : <p className="hint">{t("notes.empty")}</p>)
+                    : <textarea className="note-text" value={myNote} placeholder={t("notes.placeholder")} aria-label={t("notes.heading")}
+                        onChange={(e) => editNote(e.target.value)} onBlur={flushNote} />}
+                  <div className="row between">
+                    <span className="muted note-state" aria-live="polite">{noteState === "saving" ? t("notes.saving") : noteState === "saved" ? t("notes.saved")
+                      : noteState === "failed" ? t("notes.failed") : ""}</span>
+                    <a className="btn ghost" href={api.notesExportUrl(id)} download onClick={flushNote}><Download size={14} aria-hidden />{t("notes.export")}</a>
+                  </div>
+                  <p className="hint">{t("notes.hint")}</p>
                 </section>
               </>}
 
