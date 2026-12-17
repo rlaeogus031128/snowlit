@@ -391,9 +391,15 @@ async def import_query(lib: Library, cfg: dict, query: str, folder: str | None =
 
 
 async def import_pdf(lib: Library, cfg: dict, pdf: bytes, folder: str | None = None, url: str = "",
-                     client=None) -> dict:
+                     client=None, separate_title: str | None = None) -> dict:
+    """Import a PDF. One of a paper already in the library is not added again: the result is that paper, with
+    `duplicate`, and `other_pdf` when it keeps a different PDF than this one. `separate_title`: the user wants this
+    PDF as a paper of its own under that title (a revision, an annotated copy); nothing is compared or looked up."""
     if pdf[:4] != b"%PDF":
         raise ValueError(tr("import.notPdf"))
+    if separate_title:
+        return lib.create_paper({"title": separate_title, "id_title": separate_title, "id_from": {"title": "user"},
+                                 "url": url, "folders": [folder] if folder else []}, pdf)
     meta = lib.create_paper({"url": url, "folders": [folder] if folder else []}, pdf)
     pending = lib.pending(meta["id"])
     s = sniff(lib.pdf_path(meta["id"]))
@@ -406,7 +412,7 @@ async def import_pdf(lib: Library, cfg: dict, pdf: bytes, folder: str | None = N
         with lib.locked(dup["id"]):
             if not lib.get(dup["id"]).get("has_pdf"):
                 lib.attach_pdf(dup["id"], pdf)
-            return _file_into(lib, dup, folder) | {"duplicate": True}
+            return _duplicate_of(lib, dup, folder, pdf)
     with pending:
         meta = lib.get(meta["id"])
         meta.update({k: v for k, v in s.items() if v and k not in ("arxiv_id", "doi")})
@@ -421,7 +427,15 @@ async def import_pdf(lib: Library, cfg: dict, pdf: bytes, folder: str | None = N
         raise
     except Exception:
         return lib.get(meta["id"])
-    return _merge_same_work(lib, meta, folder) or meta
+    merged = _merge_same_work(lib, meta, folder)
+    return _duplicate_of(lib, merged, folder, pdf) if merged else meta
+
+
+def _duplicate_of(lib: Library, paper: dict, folder: str | None, pdf: bytes) -> dict:
+    """The library's paper, filed into `folder`, as the result of importing `pdf` again."""
+    path = lib.pdf_path(paper["id"])
+    other = path.exists() and path.read_bytes() != pdf
+    return _file_into(lib, paper, folder) | {"duplicate": True, "other_pdf": other}
 
 
 async def _own_doi(doi: str, title: str, page1: str, client=None) -> str:

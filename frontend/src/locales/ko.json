@@ -155,6 +155,7 @@
   "lib.rename": "이름 변경",
   "lib.importing": "가져오는 중…",
   "lib.duplicate": "이미 라이브러리에 있는 논문입니다 (현재 폴더에 추가했습니다).",
+  "lib.duplicateOther": "“{title}”이(가) 다른 PDF로 이미 라이브러리에 있어서 {name}은(는) 추가하지 않았습니다. 별도 논문으로 추가하려면 이름을 정해 주세요.",
   "lib.uploading": "업로드: {name}",
   "lib.copiedAll": "BibTeX {count}개 항목을 클립보드에 복사했습니다.",
   "lib.copyAllManually": "BibTeX {count}개 항목: 열린 창에서 직접 복사하세요.",

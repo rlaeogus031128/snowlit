@@ -500,10 +500,12 @@ async def import_query(body: ImportIn):
 
 
 @app.post("/api/import/upload")
-async def import_upload(file: UploadFile = File(...), folder: str | None = Form(None)):
+async def import_upload(file: UploadFile = File(...), folder: str | None = Form(None),
+                        separate_title: str | None = Form(None)):
     data = await file.read()
     try:
-        return await service.import_pdf(lib(), cfg(), data, folder or None)
+        return await service.import_pdf(lib(), cfg(), data, folder or None,
+                                        separate_title=" ".join((separate_title or "").split()) or None)
     except Exception as e:
         _err(e)
 

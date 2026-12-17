@@ -239,7 +239,13 @@ export default function Library({ onSettings }: { onSettings: (section?: string)
     for (const f of Array.from(files)) {
       if (!f.name.toLowerCase().endsWith(".pdf")) continue;
       setBusy(t("lib.uploading", { name: f.name }));
-      try { await api.upload(f, curFolder); } catch (e: any) { setErr(`${f.name}: ${e.message}`); }
+      try {
+        const p = await api.upload(f, curFolder);
+        if (p.other_pdf) {  // the library keeps another PDF of this paper: offer to keep this one too
+          const name = await ask(t("lib.duplicateOther", { name: f.name, title: p.title }), f.name.replace(/\.pdf$/i, ""));
+          if (name) await api.upload(f, curFolder, name);
+        } else if (p.duplicate) setErr(`${f.name}: ${t("lib.duplicate")}`);
+      } catch (e: any) { setErr(`${f.name}: ${e.message}`); }
     }
     setBusy(""); reload();
   };
@@ -400,7 +406,11 @@ export default function Library({ onSettings }: { onSettings: (section?: string)
           <button onClick={doImport} disabled={!!busy}>{t("lib.import")}</button>
           <button className="ghost" onClick={() => fileRef.current?.click()} disabled={!!busy}><Upload size={15} aria-hidden />{t("lib.upload")}</button>
           <button className="ghost" title={t("lib.importBibTitle")} onClick={() => setBibImport(true)} disabled={!!busy}><FileText size={15} aria-hidden />{t("lib.importBib")}</button>
-          <input ref={fileRef} type="file" accept="application/pdf" multiple hidden onChange={(e) => e.target.files && doUpload(e.target.files)} />
+          <input ref={fileRef} type="file" accept="application/pdf" multiple hidden onChange={(e) => {
+            const files = Array.from(e.target.files || []);
+            e.target.value = "";  // so the same file can be chosen again
+            doUpload(files);
+          }} />
         </div>
         <div className={"list-head" + (inTrash ? " trash" : "")}>
           {papers.length > 0 && <input type="checkbox" className="pick-all" checked={allPicked}

@@ -238,6 +238,25 @@ def test_upload_pdf_sniffs_arxiv(tmp_path):
     assert m["bib"]["status"] == "arxiv"
 
 
+def test_upload_of_another_pdf_of_the_same_paper(tmp_path):
+    """The library's paper stays as it is, the caller hears that the PDF differs, and the user can keep both."""
+    L = Library(tmp_path)
+    up = lambda pdf, **kw: run(service.import_pdf(L, CFG, pdf, None,
+                                                  client=dclient(FakeDblp({}), {"export.arxiv.org": ARXIV_ATOM}), **kw))
+    first = make_pdf()
+    other = first + b"\n% revised\n"
+    m = up(first)
+    same = up(first)
+    assert same["id"] == m["id"] and same["duplicate"] and not same["other_pdf"]
+    dup = up(other)
+    assert dup["id"] == m["id"] and dup["duplicate"] and dup["other_pdf"]
+    assert L.pdf_path(m["id"]).read_bytes() == first and len(L.papers()) == 1
+    own = up(other, separate_title="Segment Anything (revised)")
+    assert own["id"] != m["id"] and own["title"] == "Segment Anything (revised)" and not own.get("duplicate")
+    assert L.pdf_path(own["id"]).read_bytes() == other and len(L.papers()) == 2
+    assert L.pdf_path(m["id"]).read_bytes() == first
+
+
 def test_offline_upload_keeps_the_title_from_page_one(tmp_path):
     """A real arXiv PDF: the margin stamp is the largest text on page 1, set sideways and far down the text
     order. With no network the title and arXiv id come from the PDF, and the lookup says it couldn't ask."""

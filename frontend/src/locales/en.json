@@ -155,6 +155,7 @@
   "lib.rename": "Rename",
   "lib.importing": "Importing…",
   "lib.duplicate": "This paper is already in the library (added to the current folder).",
+  "lib.duplicateOther": "“{title}” is already in the library with a different PDF, so {name} was not added. To keep it as a separate paper, give it a name.",
   "lib.uploading": "Uploading: {name}",
   "lib.copiedAll": "{count} BibTeX entries copied to the clipboard.",
   "lib.copyAllManually": "{count} BibTeX entries: copy them from the window that opened.",

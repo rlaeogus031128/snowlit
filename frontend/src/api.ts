@@ -295,9 +295,11 @@ export const api = {
   batch: (action: BatchAction, ids: string[], folder?: string | null, tag?: string) =>
     req<BatchResult>("POST", "/api/papers/batch", { action, ids, folder: folder ?? null, tag: tag ?? null }),
   importQuery: (query: string, folder: string | null) => req<Paper & { duplicate?: boolean }>("POST", "/api/import", { query, folder }),
-  upload: (file: File, folder: string | null) => {
+  /** `separateTitle`: add the PDF as its own paper under this title, even if the library has the same paper. */
+  upload: (file: File, folder: string | null, separateTitle?: string) => {
     const fd = new FormData(); fd.append("file", file); if (folder) fd.append("folder", folder);
-    return req<Paper & { duplicate?: boolean }>("POST", "/api/import/upload", fd);
+    if (separateTitle) fd.append("separate_title", separateTitle);
+    return req<Paper & { duplicate?: boolean; other_pdf?: boolean }>("POST", "/api/import/upload", fd);
   },
   attachPdf: (id: string, file: File) => { const fd = new FormData(); fd.append("file", file); return req<Paper>("POST", `/api/papers/${id}/pdf`, fd); },
   pdfUrl: (id: string) => withToken(`/api/papers/${id}/pdf`),
