@@ -1,3 +1,4 @@
+import { memo, useCallback, useRef } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -10,7 +11,18 @@ function normalizeMath(s: string) {
     .replace(/\\\(([\s\S]+?)\\\)/g, (_, m) => `$${m}$`);
 }
 
-export default function Markdown({ text, onPage }: { text: string; onPage?: (p: number) => void }) {
+type Props = { text: string; onPage?: (p: number) => void };
+
+/** Parsing Markdown and math is slow, so a text is parsed again only when it changes: the parent redraws on every
+ *  key typed, with every answer of a long chat on screen. `onPage` may be a new function each time. */
+export default function Markdown({ text, onPage }: Props) {
+  const latest = useRef(onPage);
+  latest.current = onPage;
+  const openPage = useCallback((p: number) => latest.current?.(p), []);
+  return <Parsed text={text} onPage={openPage} />;
+}
+
+const Parsed = memo(function Parsed({ text, onPage }: Props) {
   // turn [p.3] into clickable page links
   const withLinks = normalizeMath(text).replace(/\[p\.\s?(\d+)\]/g, (_, n) => `[p.${n}](#page-${n})`);
   return (
@@ -28,4 +40,4 @@ export default function Markdown({ text, onPage }: { text: string; onPage?: (p: 
       >{withLinks}</ReactMarkdown>
     </div>
   );
-}
+});
