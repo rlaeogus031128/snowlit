@@ -4,6 +4,9 @@
 
 - "Ask beside" on the detailed summary opens the chat in a column next to it, so you can ask while reading. The
   question goes with the summary as well as the paper, and words selected in the summary can be asked about directly.
+- Manuscripts with line numbers in the margin translate cleanly: the numbers stay in the margin instead of turning up
+  inside the sentences, double-spaced lines make whole paragraphs, translated lines no longer run over each other,
+  and highlights sit on the sentences they belong to. Pages of such papers translated before are translated again.
 
 ## 0.3.1 - 2026-12-15
 

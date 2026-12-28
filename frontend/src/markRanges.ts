@@ -98,6 +98,27 @@ function onTranslation(out: Ranges, items: string[], hls: Highlight[], tr: PageB
   });
 }
 
+/** Where each paragraph's letters are in the page's: a function from a part of the page to the part of the paragraph
+ * in it, or null. The page may have letters the paragraph lacks (the line numbers of a manuscript under review), so
+ * a place is not simply so many letters from the paragraph's start. */
+function within(source: string, texts: string[]) {
+  let cur = 0;
+  return texts.map((t) => {
+    const heads = t ? [40, 24, 12].map((n) => t.slice(0, n)) : [];
+    const s = [...heads.map((h) => source.indexOf(h, cur)), ...heads.slice(0, 1).map((h) => source.indexOf(h))].find((i) => i >= 0) ?? -1;
+    if (s < 0) return null;
+    const { at, k } = source.startsWith(t, s) ? { at: [[0, s]] as [number, number][], k: t.length } : pieces(source, t, s);
+    if (!at.length) return null;
+    cur = at[at.length - 1][1] + k;
+    return (from: number, to: number): [number, number] | null => {
+      const inside = at.filter(([, p]) => p < to && p + k > from);
+      if (!inside.length) return null;
+      const [i0, p0] = inside[0], [i1, p1] = inside[inside.length - 1];
+      return [i0 + Math.max(0, from - p0), i1 + Math.min(k, to - p1)];
+    };
+  });
+}
+
 /** The paragraphs a highlight's words are in, with their place in each (in squashed letters). */
 function spansOf(h: Highlight, texts: string[], source?: string) {
   if (squash(h.text).length < 8 && h.pos == null) return [];
@@ -106,37 +127,40 @@ function spansOf(h: Highlight, texts: string[], source?: string) {
     return starts[i] >= 0 && b > a ? [{ i, a, b }] : [];
   });
   if (source) {
-    let cur = 0;
-    const starts = texts.map((t) => {
-      const head = t.slice(0, 40), s = !t ? -1 : source.indexOf(head, cur) >= 0 ? source.indexOf(head, cur) : source.indexOf(head);
-      if (s >= 0) cur = s + t.length;
-      return s;
+    const at = find(source, h);
+    const spans = !at ? [] : within(source, texts).flatMap((place, i) => {
+      const r = place?.(at[0], at[0] + at[1]);
+      return r && r[1] > r[0] ? [{ i, a: r[0], b: r[1] }] : [];
     });
-    const spans = cut(find(source, h), starts);
     if (spans.length) return spans;
   }
   let n = 0;
   return cut(find(texts.join(""), h), texts.map((t) => (n += t.length) - t.length));
 }
 
+/** The pieces of k letters of a text found in the page's, one after another, each close to where the one before puts
+ * it: [letter of the text, letter of the page]. */
+function pieces(page: string, t: string, from: number) {
+  const k = Math.min(8, t.length), at: [number, number][] = [];
+  for (let i = 0; k && i + k <= t.length; i++) {
+    const piece = t.slice(i, i + k), last = at[at.length - 1];
+    let p: number;
+    if (last) {
+      const near = page.slice(last[1] + 1, last[1] + (i - last[0]) + 20 + k).indexOf(piece);
+      p = near < 0 ? -1 : last[1] + 1 + near;
+    } else { p = page.indexOf(piece, from); if (p < 0) p = page.indexOf(piece); }
+    if (p >= 0) at.push([i, p]);
+  }
+  return { at, k };
+}
+
 /** Where each paragraph's translation is in the page's letters: a function from a part of the translation to its place
  * there, or null. Formulas are drawn, not written, so the page lacks their letters: pieces of text are matched one
  * after another, each close to where the one before puts it. */
 function locate(page: string, trs: string[]) {
-  const K = 8;
   let from = 0;
   return trs.map((t) => {
-    const k = Math.min(K, t.length), at: [number, number][] = [];  // [letter of the translation, letter of the page]
-    if (!k) return null;
-    for (let i = 0; i + k <= t.length; i++) {
-      const piece = t.slice(i, i + k), last = at[at.length - 1];
-      let p: number;
-      if (last) {
-        const near = page.slice(last[1] + 1, last[1] + (i - last[0]) + 20 + k).indexOf(piece);
-        p = near < 0 ? -1 : last[1] + 1 + near;
-      } else { p = page.indexOf(piece, from); if (p < 0) p = page.indexOf(piece); }
-      if (p >= 0) at.push([i, p]);
-    }
+    const { at, k } = pieces(page, t, from);
     if (!at.length) return null;
     from = at[at.length - 1][1] + k;
     return (a: number, b: number): [number, number] | null => {

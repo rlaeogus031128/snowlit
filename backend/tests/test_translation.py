@@ -516,3 +516,81 @@ def test_a_page_translation_cut_at_the_output_limit_is_an_error_not_a_done_page(
     assert stream(tc, url, {"page": 1})["items"]["b1"] == "프롬프트"
     assert sent == [8000, 8000]
     server._state.clear()
+
+
+def _review_copy(tmp_path, spacing=21.7):
+    """A page as submitted for review: a small number in the margin beside every (double-spaced) line."""
+    body = [(18, "Predictions for missing labels can draw on what the known labels of an item say"),
+            (0, "about it. For entirely new labels the evidence can come from several views, and"),
+            (0, "Whang and others let single labels recur across the combinations (Broderick"),
+            (0, "and Gull, 2024)."),
+            (18, "Binary assignments can be told apart using finite alphabets or anchors, and by"),
+            (0, "Munk and Slawski under constraints on the factors. Both conditions fail when"),
+            (0, "only certain pairs occur, so we compare the pair count with the implied one.")]
+    doc = pymupdf.open()
+    pg = doc.new_page(width=612, height=792)
+    for i, (indent, text) in enumerate(body):
+        y = 140 + i * spacing
+        pg.insert_text((111 + indent, y), text, fontsize=10, fontname="tiro")
+        pg.insert_text((94, y), str(63 + i), fontsize=6, fontname="helv")
+    f = tmp_path / "review.pdf"
+    doc.save(f)
+    return f
+
+
+@pytest.mark.parametrize("spacing", [12.5, 21.7])
+def test_margin_line_numbers_are_not_part_of_the_paragraphs(tmp_path, spacing):
+    from snowlit import tr_pdf
+    from snowlit.paragraphs import page_paragraphs
+    f = _review_copy(tmp_path, spacing)
+    paras, _w, _h = page_paragraphs(f, 1)
+    assert [p["text"].split()[0] for p in paras] == ["Predictions", "Binary"]
+    assert paras[0]["text"].endswith("(Broderick and Gull, 2024).")
+    for p in paras:                                 # one box each, beside the numbers, and nothing taken for a formula
+        assert not p["runs"] and "⟦" not in p["marked"]
+        assert len(p["boxes"]) == 1 and p["boxes"][0][0] > 105
+    doc = pymupdf.open(f)
+    ko = "이진 할당은 유한 알파벳이나 앵커를 이용해 구별할 수 있으며 요인에 대한 제약으로도 구별할 수 있다. " * 2
+    res = tr_pdf.set_page(doc, 0, paras, {p["id"]: ko.strip() for p in paras})
+    assert len(res["set"]) == 2
+    out = doc[0]
+    assert [w[4] for w in out.get_text("words") if w[0] < 105] == [str(n) for n in range(63, 70)]    # they stay in the margin
+    rows = [pymupdf.Rect(r) for ink in res["ink"].values() for r in ink]
+    assert not any(a is not b and tr_pdf._hits(a, b) for a in rows for b in rows)
+
+
+def test_numbers_inside_the_text_are_not_line_numbers(tmp_path):
+    from snowlit.paragraphs import _line_numbers
+    doc = pymupdf.open()
+    pg = doc.new_page()
+    pg.insert_text((72, 100), "The table below lists the runs in the order in which they were made.", fontsize=10)
+    for i in range(6):                              # a table's first column, under the text
+        pg.insert_text((74, 130 + 14 * i), str(i + 1), fontsize=8)
+        pg.insert_text((140, 130 + 14 * i), "run", fontsize=8)
+    for i in range(6):
+        pg.insert_text((72, 240 + 14 * i), "More words of the paper follow the table here.", fontsize=10)
+    lines = [ln for b in pg.get_text("dict")["blocks"] for ln in b["lines"]]
+    assert _line_numbers(lines) == ([], None)
+
+
+def test_a_translation_does_not_run_over_its_own_next_box():
+    from snowlit import tr_pdf
+    doc = pymupdf.open()
+    pg = doc.new_page(width=612, height=792)
+    p = _para()
+    p.update(id="b0", size=12.0, boxes=[[128, 127, 499, 139], [94, 148, 499, 334]], col_x1=499)
+    tr_pdf._floors(pg, [p], [], [])
+    assert p["floors"][0] < 148 < p["floors"][1]
+
+
+def test_pages_translated_with_line_numbers_in_the_text_are_redone(client, tmp_path):
+    from snowlit.ai import features as F
+    server = client[3]
+    L, cfg = server.lib(), server.cfg()
+    pid = L.create_paper({"title": "Under review"}, _review_copy(tmp_path).read_bytes())["id"]
+    old = {"items": {"b0": "옛"}, "raw": {"b0": "옛"}, "bad": [], "src": {"b0": "x"}, "at": 1.0, "v": F.BLOCKS_VERSION,
+           "style": F.translation_style(cfg)}
+    L.write_blob(pid, "ai/translate_blocks", {"1": old})
+    assert F.translation_status(L, pid, cfg)["done"] == []
+    L.write_blob(pid, "ai/translate_blocks", {"1": {**old, "nums": True}})
+    assert F.translation_status(L, pid, cfg)["done"] == [1]

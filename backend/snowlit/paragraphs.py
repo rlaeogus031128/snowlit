@@ -7,7 +7,7 @@ opaque markers ⟦1⟧, ⟦2⟧ and drawn back from the original page), and the 
 
 Lines are grouped into paragraphs at first-line indents after a finished sentence, short last lines, a change of
 font size and wide gaps; a paragraph that runs on into the next column or past a display equation, and a title
-wrapped over two lines, are joined. Running headers, page numbers, margin stamps, figure labels, display maths
+wrapped over two lines, are joined. Line numbers in the margin of a manuscript, running headers, page numbers, margin stamps, figure labels, display maths
 and the reference list are left out.
 """
 from __future__ import annotations
@@ -329,6 +329,72 @@ def _merge_row(anchors: list[dict], extra: list[dict]) -> dict:
             "text": "".join(p[1] if p[0] == "t" else p[2] for p in pieces), "pieces": pieces, "px": px}
 
 
+def _line_text(ln: dict) -> str:
+    return "".join(s["text"] if "text" in s else "".join(c["c"] for c in s["chars"]) for s in ln["spans"]).strip()
+
+
+def _line_numbers(lines: list[dict]) -> tuple[list[dict], float | None]:
+    """The numbers a manuscript under review prints beside its lines: (those lines, the distance from one numbered
+    line to the next), or ([], None). They count down the page in a column of their own that no text reaches into,
+    which a table's first column or a list's numbers do not have."""
+    nums = [ln for ln in lines if re.fullmatch(r"\d{1,4}", _line_text(ln)) and abs(ln["dir"][1]) < 0.2]
+    out: list[dict] = []
+    steps: list[float] = []
+    for edge in (2, 0):                                   # set flush right, or flush left
+        left = sorted((ln for ln in nums if not any(ln is o for o in out)), key=lambda ln: ln["bbox"][edge])
+        while left:
+            col = [ln for ln in left if ln["bbox"][edge] - left[0]["bbox"][edge] < 1.5]
+            left = left[len(col):]
+            col.sort(key=lambda ln: ln["bbox"][1])
+            pairs = list(zip(col, col[1:]))
+            by = [int(_line_text(b)) - int(_line_text(a)) for a, b in pairs]
+            step = max(set(by), key=by.count) if by else 0
+            if len(col) < 3 or step not in (1, 2, 5, 10) or by.count(step) < 0.8 * len(by):
+                continue
+            x0, x1 = min(ln["bbox"][0] for ln in col), max(ln["bbox"][2] for ln in col)
+            across = sum(1 for ln in lines if not any(ln is o for o in nums) and _line_text(ln)
+                         and ln["bbox"][0] < x1 and ln["bbox"][2] > x0)
+            if across > 0.05 * len(col):
+                continue
+            out += col
+            steps += [(b["bbox"][3] - a["bbox"][3]) / step for (a, b), d in zip(pairs, by) if d == step]
+    return out, sorted(steps)[len(steps) // 2] if steps else None
+
+
+@lru_cache(maxsize=8)
+def numbered_pages(path: str, mtime: float) -> frozenset[int]:
+    """The pages (1-based) with line numbers in the margin."""
+    with pymupdf.open(path) as doc:
+        return frozenset(i + 1 for i, pg in enumerate(doc) if _line_numbers(
+            [ln for b in pg.get_text("dict", flags=DICT)["blocks"] for ln in b.get("lines", [])])[0])
+
+
+def _join_spaced(blocks: list[list[dict]], pitch: float) -> list[list[dict]]:
+    """The rows of a double-spaced manuscript, each of which PyMuPDF takes for a block of its own, put back into
+    blocks: rows of words one line apart, in the same type and the same column."""
+    def heading(l, below):   # "3.1. Motivation", in the type of the text under it
+        return len(l["text"]) < 100 and _SECTION.match(l["text"]) and below["bbox"][2] - l["bbox"][2] > 2.5 * l["size"]
+    def step(a, l):          # line 8 of an algorithm, after its line 7
+        m, n = re.match(r"\s*(\d{1,2})\s", a[-1]["text"]), re.match(r"\s*(\d{1,2})\s", l["text"])
+        return bool(m and n) and int(n.group(1)) == int(m.group(1)) + 1
+    def cells(l):            # a table's row: a name and its numbers
+        return _prose(l) <= 1 and any(q[0] == "m" for q in l["pieces"])
+    out: list[list[dict]] = []
+    for b in blocks:
+        for a in reversed(out[-4:]):
+            p, q = a[-1], b[0]
+            if (0 < q["base"] - p["base"] <= 1.25 * pitch and abs(p["size"] - q["size"]) <= 0.8
+                    and not (len(a) == 1 and heading(p, q)) and not step(a, q)
+                    and not (cells(p) and cells(q)) and p["bold"] == q["bold"] and _prose(p) and _prose(q) and p["gaps"] < 2 and q["gaps"] < 2
+                    and _v_overlap(p["bbox"][0], p["bbox"][2], q["bbox"][0], q["bbox"][2])
+                    > 0.5 * min(p["bbox"][2] - p["bbox"][0], q["bbox"][2] - q["bbox"][0])):
+                a += b
+                break
+        else:
+            out.append(list(b))
+    return out
+
+
 def _join(parts: list[str]) -> str:
     out = ""
     for t in parts:
@@ -446,7 +512,8 @@ def _refs_ranges(path: str, mtime: float) -> dict[int, tuple[tuple | None, tuple
         start = None
         for i, pg in enumerate(doc):
             for b in pg.get_text("blocks", flags=pymupdf.TEXTFLAGS_BLOCKS | pymupdf.TEXT_IGNORE_ACTUALTEXT):
-                if b[6] == 0 and _REFS.match(" ".join(b[4].split())):
+                # (without a line number in the margin beside the heading)
+                if b[6] == 0 and _REFS.match(" ".join(t.strip() for t in b[4].splitlines() if not t.strip().isdigit())):
                     start = (i + 1, _order(b[0], b[3], pg.rect.width))
                     break
             if start:
@@ -472,7 +539,7 @@ def _order(x0: float, y: float, W: float) -> tuple[int, float]:
 
 
 def _heading_block(b: dict) -> bool:
-    lines = b.get("lines", [])
+    lines = [ln for ln in b.get("lines", []) if not _line_text(ln).isdigit()]    # not the line number beside it
     if len(lines) != 1:
         return False
     text = "".join(s["text"] for s in lines[0]["spans"]).strip()
@@ -582,11 +649,14 @@ def page_paragraphs(path: Path, page: int) -> tuple[list[dict], float, float]:
         blocks: list[list[dict]] = []
         # exact glyph boxes: a hat or a big operator otherwise gets the font's full height and swallows the lines
         # around it
-        for b in pg.get_text("rawdict", flags=RAWDICT)["blocks"]:
-            if b.get("type") != 0:
-                continue
+        found = [b for b in pg.get_text("rawdict", flags=RAWDICT)["blocks"] if b.get("type") == 0]
+        numbers, pitch = _line_numbers([ln for b in found for ln in b["lines"]])
+        skip = {id(ln) for ln in numbers}
+        for b in found:
             lines = []
             for ln in b["lines"]:
+                if id(ln) in skip:
+                    continue
                 if abs(ln["dir"][1]) > 0.2:                       # rotated text (the arXiv stamp)
                     continue
                 d = _line(ln, links)
@@ -596,8 +666,12 @@ def page_paragraphs(path: Path, page: int) -> tuple[list[dict], float, float]:
                 sizes += [d["size"]] * len(d["text"])
             if lines:
                 blocks.append(lines)
-        for lines in _merge_fragments(blocks):
-            lines = _rows(lines)
+        groups = [_rows(ls) for ls in _merge_fragments(blocks)]
+        # double-spaced: the gap between two lines of a paragraph is as wide as one between paragraphs elsewhere
+        spaced = pitch if pitch and sizes and pitch > 1.6 * sorted(sizes)[len(sizes) // 2] else None
+        if spaced:
+            groups = _join_spaced(groups, spaced)
+        for lines in groups:
             bx0, bx1 = min(l["bbox"][0] for l in lines), max(l["bbox"][2] for l in lines)
             cur: list[dict] = []
             for ln in lines:
@@ -608,7 +682,8 @@ def page_paragraphs(path: Path, page: int) -> tuple[list[dict], float, float]:
                     # mostly typewriter-font words reads as another size)
                     resized = abs(ln["size"] - prev["size"]) > 0.8 and not (
                         not _STOP.search(prev["text"].strip()) and ln["text"].lstrip()[:1].islower())
-                    if (resized or gap > 0.8 * em
+                    apart = ln["base"] - prev["base"] > 1.25 * spaced if spaced else gap > 0.8 * em
+                    if (resized or apart
                             or (_END.search(prev["text"].strip()) and (ln["bbox"][0] - bx0 > 0.8 * em
                                                                        or bx1 - prev["bbox"][2] > 2.5 * em))):
                         raw.append(cur)
@@ -672,8 +747,12 @@ def page_paragraphs(path: Path, page: int) -> tuple[list[dict], float, float]:
                 if (cont and prev["size"] - 0.8 <= size <= prev["size"] + 0.8) or title:
                     prev["text"] = _join([prev["text"], text])
                     prev["lines"] += ls
-                    if r[0] >= pr[0] - 2 and r[2] <= pr[2] + 2 and -0.5 * size <= r[1] - pr[3] < size:
-                        prev["boxes"][-1] = [min(pr[0], r[0]), pr[1], max(pr[2], r[2]), r[3]]
+                    below = r[0] >= pr[0] - 2 and r[2] <= pr[2] + 2 and -0.5 * size <= r[1] - pr[3] < size
+                    if spaced:      # rows set apart by the spacing, or reaching into each other at a tall formula
+                        below = (pr[1] <= r[1] < pr[3] + spaced and _v_overlap(pr[0], pr[2], r[0], r[2])
+                                 > 0.5 * min(pr[2] - pr[0], r[2] - r[0]))
+                    if below:
+                        prev["boxes"][-1] = [min(pr[0], r[0]), pr[1], max(pr[2], r[2]), max(pr[3], r[3])]
                     else:
                         prev["boxes"].append(r)
                     continue

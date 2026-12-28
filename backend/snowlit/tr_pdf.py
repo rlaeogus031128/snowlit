@@ -752,6 +752,8 @@ def _floors(page: pymupdf.Page, paras: list[dict], lines: list[pymupdf.Rect], dr
             # what lies below: starts under the box's top (a figure beside it is not below it)
             below = [top for t, top in things if t.x0 < x1 - 1 and x0 + 1 < t.x1 and (t.y0 + t.y1) / 2 > y1
                      and t.y0 > y0 + 0.3 * s and not any(q.contains((t.tl + t.br) / 2) for q in own)]
+            # and the paragraph's own next box: the translation goes on there, so it must not run over it
+            below += [q.y0 for j, q in enumerate(own) if j != i and q.x0 < x1 - 1 and x0 + 1 < q.x1 and q.y0 > y0 + 0.3 * s]
             nxt = min(below + [H * 0.95])
             floor = min(nxt - 0.15 * s, max(y1 + 0.3 * s, min(nxt - 0.9 * s, H * 0.93)))
             # a line may always sit on the lowest baseline the original used in this box

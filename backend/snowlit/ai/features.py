@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Awaitable, Callable
 
 from ..pdftext import TEXT_VERSION, extract_pages, page_blocks, page_count  # noqa: F401 (page_blocks: server)
-from ..paragraphs import page_paragraphs
+from ..paragraphs import numbered_pages, page_paragraphs
 from ..equations import region_key
 from ..storage import Library
 from .. import usage
@@ -630,6 +630,19 @@ def _current(c: dict | None, cfg) -> bool:
     return bool(c) and c.get("v") == BLOCKS_VERSION and c.get("style") == translation_style(cfg)
 
 
+def _done(lib, pid, store: dict, cfg) -> dict[int, dict]:
+    """The translated pages that still hold. Line numbers in the margin were once taken for formulas of the text:
+    a page translated then (no "nums" in its record) is translated again; other pages are not."""
+    cur = {int(k): c for k, c in store.items() if _current(c, cfg)}
+    if all(c.get("nums") for c in cur.values()):
+        return cur
+    path = lib.pdf_path(pid)
+    if not path.exists():
+        return cur
+    numbered = numbered_pages(str(path), path.stat().st_mtime)
+    return {n: c for n, c in cur.items() if c.get("nums") or n not in numbered or not c.get("raw")}
+
+
 def _src_key(p: dict) -> str:
     """A paragraph's translation is keyed by its source text, so it survives a change in how a page is split."""
     import hashlib
@@ -672,7 +685,7 @@ def store_empty_page(lib, pid, page: int, cfg=None) -> dict:
     with lib.locked(pid):
         store = lib.read_blob(pid, "ai/translate_blocks", {}) or {}
         store[str(page)] = {"items": {}, "raw": {}, "bad": [], "src": {}, "provider": "", "at": time.time(),
-                            "v": BLOCKS_VERSION, "style": translation_style(cfg or {})}
+                            "v": BLOCKS_VERSION, "nums": True, "style": translation_style(cfg or {})}
         lib.write_blob(pid, "ai/translate_blocks", store)
         return {"page": page, "blocks": [], **store[str(page)]}
 
@@ -703,7 +716,7 @@ def job_translate_blocks(lib, cfg, pid, page: int) -> Job:
         store = lib.read_blob(pid, "ai/translate_blocks", {}) or {}
         store[str(page)] = {"items": items, "raw": raw, "bad": bad, "src": {p["id"]: _src_key(p) for p in paras},
                             "provider": prov, **answered_by(), "at": time.time(), "v": BLOCKS_VERSION,
-                            "style": translation_style(cfg)}
+                            "nums": True, "style": translation_style(cfg)}
         lib.write_blob(pid, "ai/translate_blocks", store)
         return {"page": page, "blocks": page_blocks(lib.pdf_path(pid), page),
                 **{k: v for k, v in store[str(page)].items() if k != "raw"}}
@@ -722,7 +735,7 @@ def job_translate_blocks(lib, cfg, pid, page: int) -> Job:
 
 def translation_status(lib, pid, cfg=None) -> dict:
     store = lib.read_blob(pid, "ai/translate_blocks", {}) or {}
-    return {"total": page_count(lib.pdf_path(pid)), "done": sorted(int(k) for k, c in store.items() if _current(c, cfg or {})),
+    return {"total": page_count(lib.pdf_path(pid)), "done": sorted(_done(lib, pid, store, cfg or {})),
             "file": lib.read_text(pid, "translation.md")}
 
 
@@ -746,7 +759,7 @@ def export_translation(lib, pid, cfg=None) -> dict:
 
 
 # ---- the translated PDF: the paper itself with each translated paragraph set into the page (tr_pdf.py)
-TR_PDF_VERSION = 2  # bump when tr_pdf.py sets pages differently: translation.pdf is rebuilt
+TR_PDF_VERSION = 3  # bump when tr_pdf.py sets pages differently: translation.pdf is rebuilt
 
 
 def translated_pdf(lib, cfg, pid):
@@ -758,7 +771,7 @@ def translated_pdf(lib, cfg, pid):
     with lib.locked(pid):
         style = translation_style(cfg)
         cache = lib.read_blob(pid, "ai/translate_blocks", {}) or {}
-        want = {int(k): c["at"] for k, c in cache.items() if _current(c, cfg) and c.get("raw")}
+        want = {n: c["at"] for n, c in _done(lib, pid, cache, cfg).items() if c.get("raw")}
         meta = lib.read_blob(pid, "ai/translated_pdf", {}) or {}
         built = {int(k): v for k, v in (meta.get("pages") or {}).items()}
         path = lib.derived_path(pid, "translation.pdf")
