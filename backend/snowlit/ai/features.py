@@ -920,8 +920,11 @@ def delete_chat(lib, pid, cid):
 
 
 async def job_chat(lib, cfg, pid, cid: str, message: str, images: list[bytes] | None = None,
-                   quote: str = "", page: int | None = None, route: bool = True) -> Job:
-    """route=False: the reader chose the model for this paper, so the decision model does not pick another."""
+                   quote: str = "", page: int | None = None, route: bool = True, summary: bool = False,
+                   quote_summary: bool = False) -> Job:
+    """route=False: the reader chose the model for this paper, so the decision model does not pick another.
+    summary: the question is asked beside the detailed summary, so the saved one goes along with the paper text.
+    quote_summary: `quote` was selected in that summary, not on a page of the paper."""
     pending = lib.pending(pid)
     if not any(c["id"] == cid for c in list_chats(lib, pid)):
         raise KeyError(cid)
@@ -940,11 +943,16 @@ async def job_chat(lib, cfg, pid, cid: str, message: str, images: list[bytes] | 
             routed, route_error = None, e
     user_text = message
     if quote:
-        user_text = f"(Selected text on p.{page or '?'}: \"{quote}\")\n\n{message}"
+        where = "in the detailed summary" if quote_summary else f"on p.{page or '?'}"
+        user_text = f"(Selected text {where}: \"{quote}\")\n\n{message}"
     history = [Msg(m["role"], m["content"]) for m in
                next(c for c in list_chats(lib, pid) if c["id"] == cid)["messages"][-12:]]
-    system = _sys(cfg) + "\n\nThe paper text follows. Use it to answer.\n\n" + paper_context(
-        lib, pid, query=f"{quote}\n{message}" if quote else message, page=page)
+    seen = ((lib.read_blob(pid, "ai/summary") or {}).get("text") or "").strip() if summary or quote_summary else ""
+    if seen:
+        seen = ("The reader is reading this AI-written summary of the paper and may ask about it. The paper text is "
+                "the authority: if the summary disagrees with it, say so.\n\n<summary>\n" + seen + "\n</summary>\n\n")
+    system = _sys(cfg) + "\n\n" + seen + "The paper text follows. Use it to answer.\n\n" + paper_context(
+        lib, pid, limit=MAX_CONTEXT_CHARS - len(seen), query=f"{quote}\n{message}" if quote else message, page=page)
     msgs = history + [Msg("user", user_text + ("\n\n(See the attached image of a region from the paper.)" if images else ""))]
 
     @pending
@@ -972,5 +980,5 @@ async def job_chat(lib, cfg, pid, cid: str, message: str, images: list[bytes] | 
     return job
 
 
-async def chat(lib, cfg, pid, cid, message, images=None, quote="", page=None):
-    return await run_job(cfg, await job_chat(lib, cfg, pid, cid, message, images, quote, page))
+async def chat(lib, cfg, pid, cid, message, images=None, quote="", page=None, **kw):
+    return await run_job(cfg, await job_chat(lib, cfg, pid, cid, message, images, quote, page, **kw))

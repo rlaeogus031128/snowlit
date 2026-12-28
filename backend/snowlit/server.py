@@ -896,6 +896,8 @@ class ChatIn(BaseModel):
     quote: str = ""
     page: int | None = None
     use: dict | None = None  # this paper's chosen connection and model; the chat router is not asked then
+    summary: bool = False  # asked beside the detailed summary: the saved summary goes along with the paper
+    quote_summary: bool = False  # the quote was selected in the detailed summary, not in the paper
 
 
 # ---------------- AI streaming (NDJSON: one JSON event per line) ----------------
@@ -962,7 +964,8 @@ async def chat_stream(pid: str, cid: str, body: ChatIn):
 
     async def gen():
         C2 = ai.with_choice(C, "chat", body.use)
-        job = await ai.job_chat(L, C2, pid, cid, body.message, imgs or None, body.quote, body.page, route=not body.use)
+        job = await ai.job_chat(L, C2, pid, cid, body.message, imgs or None, body.quote, body.page, route=not body.use,
+                                summary=body.summary, quote_summary=body.quote_summary)
         async for ev in ai.stream_job(C2, job):
             yield ev
     return _ndjson(gen)
@@ -1167,7 +1170,8 @@ def chat_del(pid: str, cid: str):
 async def chat_send(pid: str, cid: str, body: ChatIn):
     try:
         imgs = [base64.b64decode(i) for i in body.images][:4]
-        return await ai.chat(lib(), cfg(), pid, cid, body.message, imgs or None, body.quote, body.page)
+        return await ai.chat(lib(), cfg(), pid, cid, body.message, imgs or None, body.quote, body.page,
+                             summary=body.summary, quote_summary=body.quote_summary)
     except Exception as e:
         _err(e)
 

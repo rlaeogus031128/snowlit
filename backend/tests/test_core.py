@@ -741,3 +741,35 @@ def test_an_unresolved_paper_from_before_0_3_searches_with_the_title_its_pdf_sho
     p["title"] = "ECOMPOSING MULTIMODAL"
     p["bib"] = {"status": "dblp"}  # a resolved paper keeps searching with its stored title
     assert run(service.paper_title(p, r, lib=L))[1] == "stored"
+
+
+def test_a_question_beside_the_summary_carries_the_summary(tmp_path, monkeypatch):
+    monkeypatch.setenv("SNOWLIT_CONFIG", str(tmp_path / "cfg.json"))
+    monkeypatch.setenv("SNOWLIT_LIBRARY", str(tmp_path / "lib"))
+    from fastapi.testclient import TestClient
+    from snowlit import config, server
+    from snowlit.ai import features
+    server._state.clear()
+    c = config.load()
+    c["providers"]["echo"] = {"type": "echo"}
+    c["features"] = {k: "echo" for k in c["features"]}
+    config.save(c)
+    lib = server.lib()
+    pid = lib.create_paper({"title": "T"}, make_pdf())["id"]
+    cid = features.new_chat(lib, pid)["id"]
+
+    def ask(**kw):
+        return asyncio.run(features.job_chat(lib, config.load(), pid, cid, "Why?", **kw))
+    assert "<summary>" not in ask(summary=True).system  # none written yet
+    lib.write_blob(pid, "ai/summary", {"text": "Masks are cheap."})
+    assert "Masks are cheap." not in ask().system  # the chat under the summaries is as before
+    job = ask(summary=True)
+    assert "<summary>\nMasks are cheap.\n</summary>" in job.system and "The paper text follows" in job.system
+    job = ask(quote="cheap", quote_summary=True)
+    assert "Masks are cheap." in job.system
+    assert job.messages[-1].content == '(Selected text in the detailed summary: "cheap")\n\nWhy?'
+    tc = TestClient(server.app, base_url="http://localhost")
+    r = tc.post(f"/api/papers/{pid}/chats/{cid}/stream", json={"message": "Why?", "summary": True, "quote": "cheap", "quote_summary": True})
+    assert '"t": "done"' in r.text or '"t":"done"' in r.text
+    assert features.list_chats(lib, pid)[0]["messages"][0]["content"].startswith("(Selected text in the detailed summary")
+    server._state.clear()

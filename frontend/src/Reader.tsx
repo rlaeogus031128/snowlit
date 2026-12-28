@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type MouseEvent as ReactMouseEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AIText, Answered, api, Chat, Explanation, Folder, Highlight, PageBlocks, Paper, TranslationNote, TranslationStatus } from "./api";
 import { go } from "./main";
 import { Use, Who } from "./ModelPicker";
@@ -18,7 +18,7 @@ import { decisionLabel, decisionUse } from "./decisions";
 import TagEditor from "./Tags";
 import { isDark, setTheme } from "./theme";
 import type { EqRegion, RefEntry } from "./api";
-import { BookMarked, Copy, Crop, Download, Highlighter, Languages, Library as LibraryIcon, ListTree, Lightbulb, MessageSquare, MessageSquareText, Minus, Moon,
+import { BookMarked, Copy, Crop, Download, Highlighter, Languages, Library as LibraryIcon, ListTree, Lightbulb, MessageSquare, MessageSquareText, MessagesSquare, Minus, Moon,
   NotebookPen, Plus, ChevronDown, GripVertical, RotateCw, Send, Settings as SettingsIcon, Sparkles, Square, Sun, Trash2, X } from "lucide-react";
 import type { CiteClick, LinkTarget } from "./PdfView";
 
@@ -58,19 +58,20 @@ function LiveText({ live, onPage, hint }: { live?: Live; onPage: (p: number) => 
   return <p className="muted"><span className="spin" /> {live?.status || hint || t("reader.thinking")}</p>;
 }
 
-function AIBlock({ title, data, loading, live, onRun, onPage, cta, who, cfg, feature }: {
+function AIBlock({ title, data, loading, live, onRun, onPage, cta, who, cfg, feature, action, onSelect }: {
   title: string; data: AIText | null; loading: boolean; live?: Live; onRun: (force: boolean, use?: Use) => void; onPage: (p: number) => void; cta: string;
-  who: (stored?: Answered) => string; cfg?: any; feature: string;
+  who: (stored?: Answered) => string; cfg?: any; feature: string; action?: ReactNode; onSelect?: () => void;
 }) {
   return (
     <section className="aiblock">
       <div className="sec-h"><h3>{title}</h3>
+        {action}
         {data && !loading && <>
           <button className="icon" title={t("common.copy")} aria-label={t("common.copy")} onClick={() => copyText(data.text)}><Copy size={15} /></button>
           <button className="icon" title={t("reader.regenerate")} aria-label={t("reader.regenerate")} onClick={() => onRun(true)}><RotateCw size={15} /></button>
         </>}</div>
       {loading ? <LiveText live={live} onPage={onPage} hint={t("reader.requesting")} />
-        : data ? <Markdown text={data.text} onPage={onPage} />
+        : data ? <div onMouseUp={onSelect}><Markdown text={data.text} onPage={onPage} /></div>
         : <button className="ai" onClick={() => onRun(false)}><Sparkles size={15} aria-hidden />{cta}</button>}
       <Who text={who(data && !loading ? data : undefined)} cfg={cfg} feature={feature} onPick={loading ? undefined : (u) => onRun(true, u)} />
     </section>
@@ -94,6 +95,12 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
   const [page, setPage] = useState(1);
   const [numPages, setNumPages] = useState(0);
   const [panelW, setPanelW] = useState(() => +(localStorage.getItem("snowlit.panelW") || 420));
+  // The conversation in a column beside the detailed summary, to ask while reading it.
+  const [sideChat, setSideChat] = useState(() => localStorage.getItem("snowlit.sideChat") === "on");
+  const [chatW, setChatW] = useState(() => +(localStorage.getItem("snowlit.chatW") || 360));
+  const sideOpen = sideChat && panelOpen && tab === "ai";
+  useEffect(() => { localStorage.setItem("snowlit.sideChat", sideChat ? "on" : "off"); }, [sideChat]);
+  const [sumSel, setSumSel] = useState<{ text: string; rect: DOMRect } | null>(null);  // words selected in the summary
   const [sel, setSel] = useState<Selection | null>(null);
   const [cap, setCap] = useState<Capture | null>(null);
   const [eqCap, setEqCap] = useState<Capture | null>(null);
@@ -218,7 +225,7 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
   useEffect(() => {
     if (onPlan && !usageUrl) api.chatgpt().then((a) => { if (a.logged_in) setUsageUrl(a.usage_url); }).catch(() => {});
   }, [onPlan, usageUrl]);
-  const [quote, setQuote] = useState<{ text: string; page: number } | null>(null);
+  const [quote, setQuote] = useState<{ text: string; page?: number } | null>(null);  // no page: from the detailed summary
   const [attach, setAttach] = useState<{ image: string; page: number } | null>(null);
   const [live, setLive] = useState<Record<string, Live>>({});
   const pdf = useRef<PdfHandle>(null);
@@ -241,7 +248,7 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
     el.style.height = el.scrollHeight + "px";
   };
   const composerRef = useCallback((el: HTMLTextAreaElement | null) => { composer.current = el; fitComposer(el); }, []);
-  useLayoutEffect(() => fitComposer(composer.current), [draft, panelW]);
+  useLayoutEffect(() => fitComposer(composer.current), [draft, panelW, chatW, sideOpen]);
   const { busy, err, setErr, run } = useAsync();
 
   useEffect(() => {
@@ -301,7 +308,7 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
   const selKeys = useRef<(e: KeyboardEvent) => void>(() => {});
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { setCaptureMode(false); setSel(null); setCap(null); setCard(null); setCite(null); return; }
+      if (e.key === "Escape") { setCaptureMode(false); setSel(null); setSumSel(null); setCap(null); setCard(null); setCite(null); return; }
       selKeys.current(e);
     };
     addEventListener("keydown", k);
@@ -522,6 +529,26 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
     window.getSelection()?.removeAllRanges(); setSel(null);
   };
 
+  /** Ask about the summary beside it: about the words selected there, if any. */
+  const askSummary = (text?: string) => {
+    if (text) setQuote({ text });
+    setSideChat(true); setSumSel(null); window.getSelection()?.removeAllRanges();
+    setTimeout(() => composer.current?.focus(), 0);
+  };
+  const selectInSummary = () => setTimeout(() => {  // after the click that clears an old selection has done so
+    const s = window.getSelection();
+    const text = s?.toString().trim();
+    setSumSel(text && s!.rangeCount ? { text, rect: s!.getRangeAt(0).getBoundingClientRect() } : null);
+  }, 0);
+  const dragWidth = (w0: number, set: (w: number) => void, key: string, min: number) => (e: ReactMouseEvent) => {
+    e.preventDefault();  // no text selected on the way
+    const x0 = e.clientX;
+    let w = w0;
+    const mv = (ev: MouseEvent) => { w = Math.min(800, Math.max(min, w0 - (ev.clientX - x0))); set(w); };
+    const up = () => { removeEventListener("mousemove", mv); removeEventListener("mouseup", up); localStorage.setItem(key, String(w)); };
+    addEventListener("mousemove", mv); addEventListener("mouseup", up);
+  };
+
   const sendChat = async () => {
     const msg = draft.trim();
     if (!msg && !attach) return;
@@ -537,7 +564,8 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
       setLiveKey("chat", { text: "", status: "" });
       try {
         return await api.streamChat(id, cid!, text, {
-          quote: q?.text, page: q?.page ?? a?.page, images: a ? [a.image] : undefined, use: chatPick ?? undefined }, {
+          quote: q?.text, page: q?.page ?? a?.page, images: a ? [a.image] : undefined, use: chatPick ?? undefined,
+          summary: sideOpen && !!sum, quote_summary: !!q && q.page === undefined }, {
           onDelta: (_, full) => setLiveKey("chat", { text: full }),
           onStatus: (s) => setLiveKey("chat", { status: s }),
         });
@@ -548,6 +576,13 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
     setTimeout(() => { followChat.current = false; }, 300);
   };
 
+  useEffect(() => {
+    if (!sumSel) return;
+    const close = (e: MouseEvent) => { if (!(e.target as HTMLElement).closest(".popover")) setSumSel(null); };
+    addEventListener("mousedown", close);
+    return () => removeEventListener("mousedown", close);
+  }, [sumSel]);
+  useEffect(() => { setSumSel(null); setQuote(null); }, [id]);
   const curChat = chats.find((c) => c.id === chatId);
   useEffect(() => { localStorage.setItem("snowlit.trmode", transMode); localStorage.removeItem("snowlit.para"); }, [transMode]);
   useEffect(() => {
@@ -583,6 +618,46 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
   if (!paper) return <div className="center-msg">{err ? <p className="err">{err}</p> : <span className="spin" />}</div>;
   const runHighlights = (use?: Use) => run("hl", () => api.ai<Answered & { items: Highlight[] }>(id, "highlights", use ? { use } : {}, aiHl.length > 0 || !!use)).then((r) => { if (r) { setAiHl(newCats(r.items)); setHlBy(r); setShowAiHl(true); } });
   const b = paper.bib;
+  // The conversation and its box: under the summaries, or in a column of their own beside them.
+  const chatSection = (
+    <section className="chat">
+      <div className="sec-h chat-head"><h3>{t("reader.tab.chat")}</h3>
+        <select value={chatId || ""} onChange={(e) => setChatId(e.target.value || null)}>
+          {!chats.length && <option value="">{t("reader.newChat")}</option>}
+          {chats.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+        </select>
+        <button className="icon" title={t("reader.newChat")} aria-label={t("reader.newChat")} onClick={async () => { const c = await api.newChat(id); setChats([c, ...chats]); setChatId(c.id); }}><Plus size={15} /></button>
+        {chatId && <button className="icon" title={t("common.delete")} aria-label={t("common.delete")} onClick={async () => { if (!(await confirmBox(t("reader.deleteChatConfirm"), { ok: t("common.delete"), danger: true }))) return; await api.deleteChat(id, chatId); const rest = chats.filter((c) => c.id !== chatId); setChats(rest); setChatId(rest[0]?.id || null); }}><X size={15} /></button>}
+      </div>
+      <div className="msgs">
+        {!curChat?.messages.length && <p className="hint">{t("reader.chatHint")}</p>}
+        {curChat?.messages.map((m, i) => (
+          <div key={i} className={"msg " + m.role}>
+            {m.role === "assistant" ? <Markdown text={m.content} onPage={toPage} /> : <div className="utext">{m.has_image && <span className="badge muted">{t("reader.image")}</span>} {m.content}</div>}
+            {m.role === "assistant" && <Who text={who("chat", m) + (m.routed ? " · " + t("reader.routed", { weight: t(m.routed === "light" ? "reader.routedLight" : "reader.routedStrong") }) : "")} />}
+          </div>
+        ))}
+        {busy.chat && <div className="msg assistant"><LiveText live={live.chat} onPage={toPage} hint={t("reader.answering")} /></div>}
+        <div ref={chatEnd} />
+      </div>
+    </section>
+  );
+  const chatComposer = (
+    <div className="dock composer">
+      {quote && <div className="quote">“{quote.text.slice(0, 220)}{quote.text.length > 220 ? "…" : ""}” <small>{quote.page === undefined ? t("reader.summary") : `p.${quote.page}`}</small><button className="icon" aria-label={t("common.close")} onClick={() => setQuote(null)}><X size={13} /></button></div>}
+      {attach && <div className="quote"><img className="cap-thumb" src={"data:image/png;base64," + attach.image} /> <small>p.{attach.page}</small><button className="icon" aria-label={t("common.close")} onClick={() => setAttach(null)}><X size={13} /></button></div>}
+      <div className="box">
+        <textarea ref={composerRef} rows={1} value={draft} placeholder={t("reader.chatPlaceholder")} onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); sendChat(); } }} />
+        <button onClick={sendChat} disabled={!!busy.chat} aria-label={t("reader.send")} title={t("reader.send")}><Send size={15} /></button>
+      </div>
+      <Who text={chatPick ? t("reader.chatUses", { model: whoUse(chatPick) })
+        : who("chat") + (decisionUse(cfg, "route").api !== "off" ? " · " + t("reader.routedBy", { model: decisionLabel(cfg, "route") }) : "")}
+        cfg={cfg} feature="chat" current={chatPick} onPick={pickChatUse} onReset={() => pickChatUse(null)} title={t("reader.chatModelPick")} />
+      {onPlan && usageUrl && <div className="who plan-usage">
+        {tn("reader.onPlan", { manage: <a href={usageUrl} target="_blank" rel="noreferrer">{t("ai.acct.manageUsage")}</a> })}</div>}
+    </div>
+  );
 
   return (
     <div className="reader">
@@ -679,6 +754,12 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
                 <button className="icon" aria-label={t("common.close")} onClick={() => setCap(null)}><X size={15} /></button>
               </div>
             )}
+            {sumSel && tab === "ai" && panelOpen && (
+              <div className="popover" style={{ left: Math.max(8, Math.min(innerWidth - 180, sumSel.rect.left)), top: Math.min(innerHeight - 50, sumSel.rect.bottom + 6) }}
+                onMouseDown={(e) => e.preventDefault()}>
+                <button className="ask-summary" onClick={() => askSummary(sumSel.text)}><MessageSquare size={15} aria-hidden /> {t("reader.askThis")}</button>
+              </div>
+            )}
             {eqCap && <EquationDialog paperId={id} cap={eqCap} onClose={() => setEqCap(null)} />}
             {cite && <CitationCard paperId={id} entry={cite.entry} at={{ x: cite.x, y: cite.y }} onClose={() => setCite(null)}
               onJump={(e) => { setCite(null); jump(e.page, undefined, e.rect[1]); }}
@@ -699,16 +780,12 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
             )}
           </div>
 
-          {panelOpen && <div className="resizer" onMouseDown={(e) => {
-            const x0 = e.clientX, w0 = panelW;
-            const mv = (ev: MouseEvent) => setPanelW(Math.min(800, Math.max(300, w0 - (ev.clientX - x0))));
-            const up = () => { removeEventListener("mousemove", mv); removeEventListener("mouseup", up); localStorage.setItem("snowlit.panelW", String(panelW)); };
-            addEventListener("mousemove", mv); addEventListener("mouseup", up);
-          }} />}
+          {panelOpen && <div className="resizer" onMouseDown={dragWidth(panelW, setPanelW, "snowlit.panelW", 300)} />}
 
-          {panelOpen && <aside className="rpanel" style={{ width: panelW }}>
+          {panelOpen && <aside className={"rpanel" + (sideOpen ? " wide" : "")} style={{ width: sideOpen ? panelW + chatW + 5 : panelW }}>
+            <div className="rpanel-col main">
             <div className="panel-h">{t(TABS.find((x) => x[0] === tab)![1])}</div>
-            <div className="tabbody">
+            <div className="tabbody" onScroll={() => sumSel && setSumSel(null)}>
               {err && <div className="notice warn">{err} <button className="link" onClick={() => onSettings("ai")}>{t("reader.openAISettings")}</button>
                 <button className="link" onClick={() => setErr("")}>{t("common.close")}</button></div>}
 
@@ -721,29 +798,12 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
                 <AIBlock title={t("reader.summary3")} data={s3} loading={!!busy.s3} live={live.s3} cta={t("reader.summary3Cta")} onPage={toPage} who={(s) => who("summary", s)}
                   cfg={cfg} feature="summary" onRun={(f, u) => runStream("s3", "summary3", u ? { use: u } : {}, f).then((r) => r && setS3(r))} />
                 <AIBlock title={t("reader.summary")} data={sum} loading={!!busy.sum} live={live.sum} cta={t("reader.summaryCta")} onPage={toPage} who={(s) => who("summary", s)}
-                  cfg={cfg} feature="summary" onRun={(f, u) => runStream("sum", "summary", u ? { use: u } : {}, f).then((r) => r && setSum(r))} />
+                  cfg={cfg} feature="summary" onRun={(f, u) => runStream("sum", "summary", u ? { use: u } : {}, f).then((r) => r && setSum(r))}
+                  onSelect={selectInSummary}
+                  action={sum && !busy.sum && <button className={"link side-ask" + (sideOpen ? " on" : "")} aria-pressed={sideOpen} title={t("reader.sideChatHint")}
+                    onClick={() => (sideOpen ? setSideChat(false) : askSummary())}><MessagesSquare size={14} aria-hidden />{t("reader.sideChatOpen")}</button>} />
                 {paper.abstract && <section className="aiblock"><details><summary className="muted">{t("reader.abstract")}</summary><p className="abstract">{paper.abstract}</p></details></section>}
-                <section className="chat">
-                  <div className="sec-h chat-head"><h3>{t("reader.tab.chat")}</h3>
-                    <select value={chatId || ""} onChange={(e) => setChatId(e.target.value || null)}>
-                      {!chats.length && <option value="">{t("reader.newChat")}</option>}
-                      {chats.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
-                    </select>
-                    <button className="icon" title={t("reader.newChat")} aria-label={t("reader.newChat")} onClick={async () => { const c = await api.newChat(id); setChats([c, ...chats]); setChatId(c.id); }}><Plus size={15} /></button>
-                    {chatId && <button className="icon" title={t("common.delete")} aria-label={t("common.delete")} onClick={async () => { if (!(await confirmBox(t("reader.deleteChatConfirm"), { ok: t("common.delete"), danger: true }))) return; await api.deleteChat(id, chatId); const rest = chats.filter((c) => c.id !== chatId); setChats(rest); setChatId(rest[0]?.id || null); }}><X size={15} /></button>}
-                  </div>
-                  <div className="msgs">
-                    {!curChat?.messages.length && <p className="hint">{t("reader.chatHint")}</p>}
-                    {curChat?.messages.map((m, i) => (
-                      <div key={i} className={"msg " + m.role}>
-                        {m.role === "assistant" ? <Markdown text={m.content} onPage={toPage} /> : <div className="utext">{m.has_image && <span className="badge muted">{t("reader.image")}</span>} {m.content}</div>}
-                        {m.role === "assistant" && <Who text={who("chat", m) + (m.routed ? " · " + t("reader.routed", { weight: t(m.routed === "light" ? "reader.routedLight" : "reader.routedStrong") }) : "")} />}
-                      </div>
-                    ))}
-                    {busy.chat && <div className="msg assistant"><LiveText live={live.chat} onPage={toPage} hint={t("reader.answering")} /></div>}
-                    <div ref={chatEnd} />
-                  </div>
-                </section>
+                {!sideOpen && chatSection}
               </>}
 
               {tab === "highlights" && <>
@@ -893,20 +953,17 @@ export default function Reader({ id, onSettings }: { id: string; onSettings: (se
                 </section>
               </>}
             </div>
-            {tab === "ai" && <div className="dock composer">
-              {quote && <div className="quote">“{quote.text.slice(0, 220)}{quote.text.length > 220 ? "…" : ""}” <small>p.{quote.page}</small><button className="icon" aria-label={t("common.close")} onClick={() => setQuote(null)}><X size={13} /></button></div>}
-              {attach && <div className="quote"><img className="cap-thumb" src={"data:image/png;base64," + attach.image} /> <small>p.{attach.page}</small><button className="icon" aria-label={t("common.close")} onClick={() => setAttach(null)}><X size={13} /></button></div>}
-              <div className="box">
-                <textarea ref={composerRef} rows={1} value={draft} placeholder={t("reader.chatPlaceholder")} onChange={(e) => setDraft(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); sendChat(); } }} />
-                <button onClick={sendChat} disabled={!!busy.chat} aria-label={t("reader.send")} title={t("reader.send")}><Send size={15} /></button>
+            {tab === "ai" && !sideOpen && chatComposer}
+            </div>
+            {sideOpen && <>
+              <div className="resizer" onMouseDown={dragWidth(chatW, setChatW, "snowlit.chatW", 280)} />
+              <div className="rpanel-col side-chat" style={{ width: chatW }}>
+                <div className="panel-h"><span className="grow">{t("reader.sideChat")}</span>
+                  <button className="icon" title={t("reader.sideChatClose")} aria-label={t("reader.sideChatClose")} onClick={() => setSideChat(false)}><X size={15} /></button></div>
+                <div className="tabbody">{chatSection}</div>
+                {chatComposer}
               </div>
-              <Who text={chatPick ? t("reader.chatUses", { model: whoUse(chatPick) })
-                : who("chat") + (decisionUse(cfg, "route").api !== "off" ? " · " + t("reader.routedBy", { model: decisionLabel(cfg, "route") }) : "")}
-                cfg={cfg} feature="chat" current={chatPick} onPick={pickChatUse} onReset={() => pickChatUse(null)} title={t("reader.chatModelPick")} />
-              {onPlan && usageUrl && <div className="who plan-usage">
-                {tn("reader.onPlan", { manage: <a href={usageUrl} target="_blank" rel="noreferrer">{t("ai.acct.manageUsage")}</a> })}</div>}
-            </div>}
+            </>}
           </aside>}
         </div>
       </div>

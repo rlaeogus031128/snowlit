@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- "Ask beside" on the detailed summary opens the chat in a column next to it, so you can ask while reading. The
+  question goes with the summary as well as the paper, and words selected in the summary can be asked about directly.
+
 ## 0.3.1 - 2026-12-15
 
 Choose AI by provider and try another model for one paper, sort and search the library, and fixes from
